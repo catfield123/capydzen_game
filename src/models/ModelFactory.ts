@@ -613,6 +613,34 @@ export function createZenTower(): TowerRig {
 
 // ---------- pond koi (heal buff) ----------
 
+/** Green "+" canvas texture used for the pond heal sparkles. */
+let healPlusTex: THREE.CanvasTexture | null = null;
+export function getHealPlusTexture(): THREE.CanvasTexture {
+  if (healPlusTex) return healPlusTex;
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 64;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 64, 64);
+  ctx.fillStyle = '#8affd8';
+  ctx.shadowColor = '#8affd8';
+  ctx.shadowBlur = 10;
+  // Chunky plus sign.
+  ctx.fillRect(26, 10, 12, 44);
+  ctx.fillRect(10, 26, 44, 12);
+  healPlusTex = new THREE.CanvasTexture(c);
+  return healPlusTex;
+}
+
+/** A floating heal "+" sprite that rises and fades over the pond. */
+export function createHealPlus(): THREE.Sprite {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: getHealPlusTexture(), transparent: true, depthWrite: false,
+    blending: THREE.AdditiveBlending, opacity: 0,
+  }));
+  s.scale.setScalar(0.7);
+  return s;
+}
+
 export function createKoi(): THREE.Group {
   const g = new THREE.Group();
   const body = part(ico(1), mat(0xff9d4a, { emissive: 0x4a2400 }), 0.22, 0.16, 0.42, 0, 0, 0);

@@ -42,7 +42,7 @@ export const ENEMY_BASE: Record<EnemyType, EnemyStats> = {
 export const GOOSE_RANGED_FROM_WAVE = 2;
 export const FEATHER_SPEED = 15;
 export const FEATHER_LIFE = 3.2;
-export const FEATHER_COOLDOWN = 1.5;
+export const FEATHER_COOLDOWN = 2.8;
 // Geese spawn at the arena edge (~44u away) and must be able to harass the
 // player well before they close in, so the firing range is large.
 export const FEATHER_RANGE = 30;

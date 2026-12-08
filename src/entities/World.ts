@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createCattail, createCloud, createRock, createTree, makeGrassWindMaterial } from '../models/ModelFactory';
+import { createCattail, createCloud, createHealPlus, createRock, createTree, makeGrassWindMaterial } from '../models/ModelFactory';
 
 export const ARENA_RADIUS = 44;
 export const POND = { x: 20, z: -16, r: 7.5 };
@@ -27,6 +27,8 @@ export class World {
   private water: THREE.Mesh | null = null;
   private waterGlow: THREE.Mesh | null = null;
   private time = 0;
+  /** Floating "+" sparkles marking the pond as a heal zone. */
+  private healPluses: { s: THREE.Sprite; t: number; life: number; x: number; z: number; drift: number }[] = [];
 
   constructor(scene: THREE.Scene) {
     scene.add(this.group);
@@ -87,6 +89,24 @@ export class World {
     glow.renderOrder = 4;
     this.group.add(glow);
     this.waterGlow = glow;
+
+    // Floating heal "+" sparkles across the whole pond surface.
+    for (let i = 0; i < 14; i++) {
+      const s = createHealPlus();
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * (POND.r - 1);
+      const hp = {
+        s,
+        t: Math.random() * 3, // stagger so they don't all pop at once
+        life: 2.6 + Math.random() * 1.2,
+        x: POND.x + Math.cos(a) * r,
+        z: POND.z + Math.sin(a) * r,
+        drift: (Math.random() - 0.5) * 0.4,
+      };
+      s.position.set(hp.x, 0.4, hp.z);
+      this.group.add(s);
+      this.healPluses.push(hp);
+    }
 
     // ---------- instanced grass ----------
     this.scatterGrass();
@@ -230,6 +250,25 @@ export class World {
     if (this.waterGlow) {
       (this.waterGlow.material as THREE.MeshBasicMaterial).opacity = 0.28 + Math.sin(this.time * 2.4) * 0.14;
       this.waterGlow.scale.setScalar(1 + Math.sin(this.time * 2.4) * 0.02);
+    }
+    // Heal sparkles: rise, fade in, fade out, respawn somewhere on the pond.
+    for (const hp of this.healPluses) {
+      hp.t += dt;
+      const k = hp.t / hp.life;
+      if (k >= 1) {
+        // Respawn at a fresh spot on the water.
+        hp.t = 0;
+        hp.life = 2.6 + Math.random() * 1.2;
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(Math.random()) * (POND.r - 1);
+        hp.x = POND.x + Math.cos(a) * r;
+        hp.z = POND.z + Math.sin(a) * r;
+        hp.drift = (Math.random() - 0.5) * 0.4;
+      }
+      const fade = k < 0.2 ? k / 0.2 : k > 0.7 ? (1 - k) / 0.3 : 1;
+      (hp.s.material as THREE.SpriteMaterial).opacity = fade * 0.85;
+      hp.s.position.set(hp.x + hp.drift * k, 0.4 + k * 2.2, hp.z);
+      hp.s.scale.setScalar(0.55 + fade * 0.35);
     }
   }
 }

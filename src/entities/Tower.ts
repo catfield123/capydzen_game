@@ -20,8 +20,8 @@ export const TOWER_BASE: TowerState = {
   maxHp: 110,
   radius: 1.15,
   shotDamage: 12,
-  fireCooldown: 1.9,
-  range: 34,
+  fireCooldown: 2.2,
+  range: 20,
   score: 80,
   xp: 8,
 };
@@ -92,7 +92,7 @@ export class Tower {
     this.onBroken = null;
   }
 
-  /** Returns true when this hit destroyed the tower. */
+  /** Returns true when this hit destroyed the tower. The Game handles rewards. */
   takeDamage(dmg: number): boolean {
     if (!this.alive) return false;
     this.hp -= dmg;
@@ -100,7 +100,8 @@ export class Tower {
     this.bar.set(this.hpFraction);
     if (this.hp <= 0) {
       this.alive = false;
-      this.onBroken?.(this.pos.clone());
+      // NOTE: do NOT fire onBroken here — Game.damageTower owns the death
+      // handling. Firing both caused double-pooling (the "disappearing tower").
       return true;
     }
     return false;

@@ -120,6 +120,8 @@ export class Game {
   private waveBudget = 0;
   private waveSpawned = 0;
   private spawnTimer = 0;
+  /** How many totems have risen during the current wave (stops refills). */
+  private waveTowersSpawned = 0;
   private fruitTimer = 0;
   private towerTimer = 0;
   private chaseSpawnTimer = 0;
@@ -335,11 +337,11 @@ export class Game {
     this.scene.add(this.capybara.rig.group);
     this.auraDisc.visible = true;
 
-    // Pond life & first zen towers.
+    // Pond life. Chaos totems now spawn only with waves (they are enemies
+    // that must be destroyed before the next round can start).
     this.spawnKoi();
     this.spawnKoi();
-    this.spawnTower();
-    this.towerTimer = 3;
+    this.towerTimer = 0;
 
     this.rig.follow(this.capybara.pos, new THREE.Vector3(), 0.016, true);
 
@@ -683,7 +685,6 @@ export class Game {
     }
     t.spawn(pos, hpScale);
     t.onFire = (p, d) => this.fireTowerBolt(p, d);
-    t.onBroken = (p) => this.onTowerBroken(t, p);
     this.towers.push(t);
     this.particles.burst(pos.clone().setY(1.2), {
       count: Math.round(18 * this.particleScale), color: 0xff5a7a, color2: 0xc84a6e,
@@ -914,16 +915,10 @@ export class Game {
           this.fruitTimer = 0.8;
           this.spawnFruit();
         }
-        // Zen towers respawn between waves (growing with the wave, capped).
-        this.towerTimer -= dt;
-        const wanted = this.towersWanted();
-        if (this.towerTimer <= 0 && this.towers.length < wanted) {
-          this.towerTimer = 2.5;
-          this.spawnTower();
-        }
-        // The breather only ends when the field is actually clean — no new
-        // wave can start while stragglers from the previous one are alive.
-        if (this.phaseTimer <= 0 && this.enemies.length === 0) {
+        // Towers are NOT spawned during the breather — they belong to the
+        // wave and must all be destroyed before the next round starts.
+        // The breather only ends when the field is actually clean.
+        if (this.phaseTimer <= 0 && this.enemies.length === 0 && this.towers.length === 0) {
           this.setPhase('warning', 2.3);
           this.ui.showBanner(t('banner_wave'), true);
           this.sfx.waveStart();
@@ -947,12 +942,11 @@ export class Game {
             this.setPhase('wave', 999);
             this.waveBudget = 10 + this.wave * 6;
             this.waveSpawned = 0;
+            this.waveTowersSpawned = 0;
             this.spawnTimer = 0.2;
+            // Chaos totems rise staggered at the start of the wave.
+            this.towerTimer = 2.5;
             this.music.setIntensity(Math.min(0.95, 0.35 + this.wave * 0.07));
-            // A couple of towers rise with every second wave.
-            if (this.wave % 2 === 0 && this.towers.length < this.towersWanted() + 1) {
-              this.spawnTower();
-            }
           }
         }
         break;
@@ -969,7 +963,16 @@ export class Game {
             this.waveSpawned++;
           }
         }
-        if (this.waveSpawned >= this.waveBudget && alive === 0) {
+        // Totems trickle in during the wave and gate its end: the round is
+        // over only when every enemy AND every totem is destroyed. No refills
+        // — once a totem falls for good, it stays fallen.
+        this.towerTimer -= dt;
+        if (this.towerTimer <= 0 && this.waveTowersSpawned < this.towersWanted()) {
+          this.towerTimer = 6;
+          this.waveTowersSpawned++;
+          this.spawnTower();
+        }
+        if (this.waveSpawned >= this.waveBudget && alive === 0 && this.towers.length === 0) {
           this.waveCleared();
         }
         break;
@@ -1043,6 +1046,22 @@ export class Game {
       this.damageEnemy(e, capy.stats.auraDamage, dir);
       hitAny = true;
     }
+    // The aura also swats enemy feathers out of the air — a reason to stand
+    // your ground and let the pulse ring expand.
+    for (let i = this.shots.length - 1; i >= 0; i--) {
+      const s = this.shots[i];
+      if (s.kind !== 'feather') continue;
+      const d = Math.hypot(s.pos.x - capy.pos.x, s.pos.z - capy.pos.z);
+      if (d > r + 0.4) continue;
+      s.alive = false;
+      s.mesh.visible = false;
+      this.shots.splice(i, 1);
+      this.shotPool.push(s);
+      this.particles.burst(s.pos.clone(), {
+        count: Math.round(4 * this.particleScale), color: 0xf0ede2, speed: 3, up: 1.5, size: 0.3, life: 0.3, gravity: -2,
+      });
+    }
+
     // The aura also cracks chaos totems — otherwise they are unkillable.
     for (const t of [...this.towers]) {
       if (!t.alive) continue;
@@ -1238,7 +1257,8 @@ export class Game {
   private updatePond(dt: number): void {
     const capy = this.capybara;
     if (!capy || this.dying) return;
-    if (inPond(capy.pos.x, capy.pos.z, -0.6)) {
+    // The WHOLE pond heals, edge included — it is a heal zone, not a koi spot.
+    if (inPond(capy.pos.x, capy.pos.z, 0.2)) {
       if (capy.hp < capy.stats.maxHp) {
         capy.heal(POND_HEAL_PER_SEC * dt);
         if (Math.random() < dt * 6) {
