@@ -278,6 +278,9 @@ export class Game {
     const h = window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.rig.resize(w / h);
+    // Phones: pull the camera in a bit so the capybara & enemies read bigger.
+    const isPhone = h < 560 || Math.min(w, h) < 480;
+    this.rig.setZoom(isPhone ? 0.78 : 1);
   }
 
   // ================= menu =================

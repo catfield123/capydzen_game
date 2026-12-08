@@ -14,6 +14,8 @@ export class CameraRig {
   private baseFov: number;
   private time = 0;
   private lookAhead = new THREE.Vector3();
+  /** <1 = closer to the action. Phones get a tighter view so things read bigger. */
+  private zoom = 1;
 
   constructor(aspect: number, fov = 50) {
     this.camera = new THREE.PerspectiveCamera(fov, aspect, 0.1, 300);
@@ -24,16 +26,17 @@ export class CameraRig {
 
   setShakeEnabled(v: boolean): void { this.traumaShakeEnabled = v; }
 
+  setZoom(z: number): void { this.zoom = Math.max(0.5, Math.min(1, z)); }
+
   /** Follow a world position, with velocity-based look-ahead. */
   follow(pos: THREE.Vector3, vel: THREE.Vector3, dt: number, snap = false, arenaRadius?: number): void {
     this.target.copy(pos);
     this.velocity.lerp(vel, 1 - Math.pow(0.001, dt));
 
-    // Zoom the camera out as the arena grows so the fight stays readable.
-    if (arenaRadius !== undefined) {
-      const k = Math.max(0, Math.min(1, (arenaRadius - 44) / 14));
-      this.baseOffset.set(0, 26 + k * 7, 17 + k * 4.5);
-    }
+    // Zoom the camera out as the arena grows so the fight stays readable,
+    // then scale by the device zoom factor (phones see a tighter, bigger view).
+    const k = arenaRadius !== undefined ? Math.max(0, Math.min(1, (arenaRadius - 44) / 14)) : 0;
+    this.baseOffset.set(0, (26 + k * 7) * this.zoom, (17 + k * 4.5) * this.zoom);
 
     // Look-ahead: camera leans slightly in the movement direction.
     const la = Math.min(this.velocity.length() * 0.28, 3.2);
