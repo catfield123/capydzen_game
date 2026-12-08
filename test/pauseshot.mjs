@@ -8,8 +8,9 @@ await p.goto('http://localhost:4173/', { waitUntil: 'load' });
 await p.waitForTimeout(1200);
 const bb = await p.evaluate(() => { const r = document.querySelector('[data-act="play"]').getBoundingClientRect(); return { x: r.x + r.width/2, y: r.y + r.height/2 }; });
 await p.touchscreen.tap(bb.x, bb.y);
-await p.waitForTimeout(600);
-await p.evaluate(() => window.__game.togglePause());
-await p.waitForTimeout(500);
-await p.screenshot({ path: 'shots/pause-rot.png' });
+await p.waitForTimeout(400);
+for (let i = 0; i < 3; i++) { await p.evaluate(() => document.querySelector('[data-act="next"]')?.click()); await p.waitForTimeout(200); }
+await p.waitForTimeout(800);
+await p.screenshot({ path: 'shots/pause-left.png' });
+console.log('shot done');
 await b.close();

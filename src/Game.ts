@@ -23,6 +23,10 @@ import { createAuraDisc, createFeatherProjectile, createKoi, createPulseRing, cr
 import type { PlatformAdapter } from './platform/types';
 import { DEFAULT_SAVE, type SaveData } from './platform/types';
 import { UiManager } from './ui/UiManager';
+
+/** Optional: URL of a tiny backend (e.g. Cloudflare Worker) holding the bot
+ *  token for native `WebApp.shareMessage` rich cards. Empty = plain share. */
+const SHARE_PROXY_URL = '';
 import { getLang, setLang, t } from './ui/i18n';
 
 export type GameState = 'menu' | 'playing' | 'upgrade' | 'paused' | 'gameover';
@@ -580,6 +584,23 @@ export class Game {
 
   async shareRun(): Promise<void> {
     const text = t('share_text', { score: this.score, wave: Math.max(1, this.wave) });
+    // Native rich-share card (WebApp.shareMessage, Bot API 8.0+) — optional:
+    // needs a tiny backend holding the bot token that returns a
+    // PreparedInlineMessage id (savePreparedInlineMessage). With SHARE_PROXY_URL
+    // empty we fall back to t.me/share/url, where the OG meta tags of this page
+    // produce the rich preview card with the picture.
+    const tgW = (window as unknown as { Telegram?: { WebApp?: { shareMessage?: (id: string, cb?: (ok: boolean) => void) => void } } }).Telegram?.WebApp;
+    if (SHARE_PROXY_URL && typeof tgW?.shareMessage === 'function') {
+      try {
+        const r = await fetch(`${SHARE_PROXY_URL}?score=${this.score}&wave=${Math.max(1, this.wave)}`);
+        const j = await r.json() as { id?: string };
+        if (j?.id) {
+          tgW.shareMessage(j.id, (sent) => { if (!sent) void this.platform.share(text); });
+          this.sfx.uiClick();
+          return;
+        }
+      } catch { /* proxy down — fall through to plain share */ }
+    }
     const ok = await this.platform.share(text);
     if (!ok) this.toast(text);
     this.sfx.uiClick();

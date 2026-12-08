@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    background: linear-gradient(160deg, #2a4a2e 0%, #1a2f1e 60%, #14241a 100%);
+    font-family: system-ui, 'Segoe UI', sans-serif;
+    position: relative;
+    display: flex; align-items: center;
+  }
+  .pond {
+    position: absolute; right: -80px; bottom: -140px; width: 560px; height: 380px;
+    border-radius: 50%; background: radial-gradient(ellipse at 40% 35%, #4a8fa8 0%, #2e6a80 70%, #275a6e 100%);
+    opacity: .9;
+  }
+  .grass { position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+    background:
+      radial-gradient(circle 6px at 15% 78%, #3f7a45 98%, transparent),
+      radial-gradient(circle 5px at 30% 88%, #3f7a45 98%, transparent),
+      radial-gradient(circle 6px at 55% 82%, #3f7a45 98%, transparent),
+      radial-gradient(circle 5px at 70% 90%, #3f7a45 98%, transparent);
+  }
+  .capy { position: absolute; left: 90px; top: 150px; font-size: 220px; line-height: 1;
+    filter: drop-shadow(0 12px 24px rgba(0,0,0,.45)); }
+  .txt { position: relative; margin-left: 420px; color: #fff; }
+  h1 { font-size: 84px; font-weight: 900; letter-spacing: 1px;
+       text-shadow: 0 4px 18px rgba(0,0,0,.5); }
+  h1 .zen { color: #ffb347; }
+  .sub { margin-top: 18px; font-size: 34px; color: #cfe3c2; font-weight: 600; }
+  .tag { display: inline-block; margin-top: 26px; padding: 12px 26px; border-radius: 999px;
+    background: rgba(255,179,71,.16); border: 2px solid #ffb347; color: #ffb347;
+    font-size: 28px; font-weight: 800; }
+  .orange { position: absolute; font-size: 64px; }
+</style>
+</head>
+<body>
+  <div class="pond"></div>
+  <div class="grass"></div>
+  <div class="capy">🦫</div>
+  <div class="txt">
+    <h1>Капибара: <span class="zen">Дзен</span></h1>
+    <div class="sub">Гуси — агенты хаоса. Капибара — дзен.</div>
+    <div class="tag">🍊 Релакс-арена · браузер + Telegram</div>
+  </div>
+  <div class="orange" style="left: 640px; top: 90px;">🍊</div>
+  <div class="orange" style="left: 1050px; top: 470px;">🍊</div>
+  <div class="orange" style="left: 420px; top: 500px;">🍊</div>
+</body>
+</html>
