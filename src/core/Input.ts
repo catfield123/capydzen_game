@@ -73,6 +73,15 @@ export class Input {
     this.keys.delete(e.code);
   };
 
+  /** True when #app is CSS-rotated 90° (Telegram portrait virtual landscape). */
+  rotated = false;
+
+  /** Screen coords -> #app local coords (inverse of the 90° CW rotation). */
+  private mapPointer(e: PointerEvent): { x: number; y: number } {
+    if (!this.rotated) return { x: e.clientX, y: e.clientY };
+    return { x: e.clientY, y: window.innerWidth - e.clientX };
+  }
+
   private onPointerDown = (e: PointerEvent): void => {
     const target = e.target as HTMLElement;
     // Ignore presses on UI elements & buttons.
@@ -81,11 +90,12 @@ export class Input {
 
     if (e.pointerType === 'touch') {
       if (this.joyId !== null) return; // only one joystick
+      const p = this.mapPointer(e);
       this.joyId = e.pointerId;
-      this.joyBase = { x: e.clientX, y: e.clientY };
+      this.joyBase = { x: p.x, y: p.y };
       this.joystickBase.classList.remove('hidden');
-      this.joystickBase.style.left = `${e.clientX}px`;
-      this.joystickBase.style.top = `${e.clientY}px`;
+      this.joystickBase.style.left = `${p.x}px`;
+      this.joystickBase.style.top = `${p.y}px`;
       this.updateKnob(0, 0);
       e.preventDefault();
     } else if (e.pointerType === 'mouse' && e.button === 0) {
@@ -96,8 +106,9 @@ export class Input {
 
   private onPointerMove = (e: PointerEvent): void => {
     if (e.pointerId !== this.joyId) return;
-    const dx = e.clientX - this.joyBase.x;
-    const dy = e.clientY - this.joyBase.y;
+    const p = this.mapPointer(e);
+    const dx = p.x - this.joyBase.x;
+    const dy = p.y - this.joyBase.y;
     const max = 56;
     const len = Math.hypot(dx, dy);
     const clamped = Math.min(len, max);

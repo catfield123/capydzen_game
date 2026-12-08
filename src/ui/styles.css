@@ -400,6 +400,19 @@ html, body {
 }
 
 /* ---------- landscape-only gate (touch devices) ---------- */
+/* ---------- virtual landscape (Telegram portrait lock) ----------
+   The whole #app is rendered landscape and rotated 90° clockwise into the
+   portrait viewport. Input coordinates are mapped back in Input.ts. */
+body.rotated #app {
+  inset: auto;
+  left: 0; top: 0;
+  width: 100vh;
+  height: 100vw;
+  transform-origin: 0 0;
+  transform: translate(100vw, 0) rotate(90deg);
+}
+body.rotated #rotate-overlay { display: none !important; }
+
 #rotate-overlay {
   display: none;
   position: fixed; inset: 0; z-index: 100;

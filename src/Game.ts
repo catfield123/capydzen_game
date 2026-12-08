@@ -153,7 +153,7 @@ export class Game {
     this.auraDisc = createAuraDisc();
     this.auraDisc.visible = false;
 
-    window.addEventListener('resize', () => this.resize());
+    window.addEventListener('resize', () => { this.updateOrientation(); this.resize(); });
   }
 
   async boot(): Promise<void> {
@@ -195,6 +195,7 @@ export class Game {
 
     this.setupMenuScene();
     this.ui.showMenu();
+    this.updateOrientation(); // must run before the first resize() (virtual landscape)
     this.resize();
 
     // User gestures unlock audio. Telegram/iOS webviews can suspend the
@@ -231,12 +232,14 @@ export class Game {
       }
     });
 
-    // Landscape gate: pause while the phone is held portrait (overlay is up).
+    // Landscape gate: pause while the phone is held portrait (overlay is up),
+    // unless we're in virtual-landscape mode (Telegram), where portrait is normal.
     const portraitMQ = window.matchMedia?.('(orientation: portrait) and (pointer: coarse)');
     const onPortrait = () => {
-      if (portraitMQ?.matches && this.state === 'playing') this.togglePause();
+      if (portraitMQ?.matches && !this.virtualLandscape && this.state === 'playing') this.togglePause();
     };
     portraitMQ?.addEventListener?.('change', onPortrait);
+    this.updateOrientation();
     onPortrait();
 
     // F = fullscreen toggle (anywhere except while typing — we have no inputs).
@@ -273,9 +276,26 @@ export class Game {
     }
   }
 
+  /**
+   * Telegram Mini Apps are portrait-locked on most clients. Instead of a
+   * rotate-your-phone overlay we render the whole UI/canvas in landscape and
+   * CSS-rotate it 90° into the portrait viewport (body.rotated).
+   */
+  private virtualLandscape = false;
+
+  private updateOrientation(): void {
+    const portrait = window.innerHeight > window.innerWidth;
+    const rotated = this.platform.name === 'telegram' && portrait;
+    if (rotated === this.virtualLandscape) return;
+    this.virtualLandscape = rotated;
+    document.body.classList.toggle('rotated', rotated);
+    this.input.rotated = rotated;
+  }
+
   resize(): void {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    // Logical (landscape) size when the app is CSS-rotated.
+    const w = this.virtualLandscape ? window.innerHeight : window.innerWidth;
+    const h = this.virtualLandscape ? window.innerWidth : window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.rig.resize(w / h);
     // Phones: pull the camera in a bit so the capybara & enemies read bigger.
