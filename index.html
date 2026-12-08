@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1a2f1e" />
+  <title>Capybara Zen · Капибара: Дзен</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='55' r='38' fill='%238b5e3c'/><circle cx='50' cy='22' r='14' fill='%23ff9f2e'/><circle cx='38' cy='52' r='5' fill='%23222'/><circle cx='62' cy='52' r='5' fill='%23222'/><ellipse cx='50' cy='68' rx='14' ry='10' fill='%23a97c50'/></svg>" />
+  <!-- Telegram WebApp SDK is injected on demand (see src/platform/telegram.ts);
+       keeping it out of <head> means the game boots instantly in a regular browser. -->
+  <link rel="stylesheet" href="/src/ui/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas"></canvas>
+    <div id="fx-layer"></div>
+    <div id="float-layer"></div>
+    <div id="ui-root"></div>
+    <div id="joystick-layer">
+      <div id="joystick-base" class="hidden"><div id="joystick-knob"></div></div>
+      <button id="dash-btn" class="hidden" aria-label="Dash">💨</button>
+    </div>
+    <div id="loading-screen"><div class="loading-capy">🍊</div><div id="loading-text">…</div></div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

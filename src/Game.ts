@@ -1,0 +1,1578 @@
+import * as THREE from 'three';
+import { Sfx } from './audio/Sfx';
+import { Music } from './audio/Music';
+import { PERKS, SKINS, UPGRADES, upgradeById, type MutableStats, type UpgradeDef } from './data/upgrades';
+import { CameraRig } from './core/CameraRig';
+import { EventBus } from './core/EventBus';
+import { Input } from './core/Input';
+import { TimeControl } from './core/TimeControl';
+import { Capybara, type CapybaraStats } from './entities/Capybara';
+import { Enemy, FEATHER_LIFE, FEATHER_SPEED, GOOSE_RANGED_FROM_WAVE, type EnemyType, type FeatherShot } from './entities/Enemy';
+import { Pickup, type PickupKind } from './entities/Pickup';
+import { Tower } from './entities/Tower';
+import { AURA_RADIUS_MAX, ARENA_RADIUS, inPond, POND, POND_CROC_HEAL_PER_SEC, POND_HEAL_PER_SEC, World } from './entities/World';
+
+/** Aura radius can never exceed 1.25x the pond radius, no matter the stacking. */
+function clampAuraRadius(s: { auraRadius: number }): void {
+  if (s.auraRadius > AURA_RADIUS_MAX) s.auraRadius = AURA_RADIUS_MAX;
+}
+import { FloatTextSystem } from './juice/FloatText';
+import { ParticleSystem } from './juice/ParticleSystem';
+import { ScreenFx } from './juice/ScreenFx';
+import { createAuraDisc, createFeatherProjectile, createKoi, createPulseRing, createTowerBolt, type SkinId } from './models/ModelFactory';
+import type { PlatformAdapter } from './platform/types';
+import { DEFAULT_SAVE, type SaveData } from './platform/types';
+import { UiManager } from './ui/UiManager';
+import { getLang, setLang, t } from './ui/i18n';
+
+export type GameState = 'menu' | 'playing' | 'upgrade' | 'paused' | 'gameover';
+export type PhaseType = 'intro' | 'chill' | 'warning' | 'wave' | 'chase';
+
+interface RingFx {
+  mesh: THREE.Mesh;
+  t: number;
+  dur: number;
+  fromR: number;
+  toR: number;
+  color: THREE.Color;
+}
+
+const COMBO_WINDOW = 2.5;
+
+export class Game {
+  // three
+  renderer: THREE.WebGLRenderer;
+  scene = new THREE.Scene();
+  rig: CameraRig;
+  world!: World;
+  private enemyGroup = new THREE.Group();
+  private pickupGroup = new THREE.Group();
+  private ringGroup = new THREE.Group();
+  private towerGroup = new THREE.Group();
+  private shotGroup = new THREE.Group();
+
+  // platform & persistence
+  platform: PlatformAdapter;
+  save: SaveData = structuredClone(DEFAULT_SAVE);
+  private saveDirtyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // subsystems
+  bus = new EventBus();
+  input!: Input;
+  time = new TimeControl();
+  particles!: ParticleSystem;
+  floatText!: FloatTextSystem;
+  screenFx!: ScreenFx;
+  sfx = new Sfx();
+  music = new Music();
+  ui!: UiManager;
+
+  // entities
+  capybara: Capybara | null = null;
+  private menuCapybara: Capybara | null = null;
+  private enemies: Enemy[] = [];
+  private enemyPools: Record<EnemyType, Enemy[]> = {
+    goose: [], mosquito: [], croc: [], snapper: [], wasp: [], leech: [],
+  };
+  private pickups: Pickup[] = [];
+  private pickupPools: Record<PickupKind, Pickup[]> = { orange: [], melon: [], xp: [] };
+  private towers: Tower[] = [];
+  private towerPool: Tower[] = [];
+  private shots: (FeatherShot & { kind: 'feather' | 'bolt' })[] = [];
+  private shotPool: (FeatherShot & { kind: 'feather' | 'bolt' })[] = [];
+  private kois: { mesh: THREE.Group; pos: THREE.Vector3; angle: number; speed: number; cooldown: number }[] = [];
+  private rings: RingFx[] = [];
+  private ringPool: THREE.Mesh[] = [];
+  private auraDisc: THREE.Mesh;
+  private camTarget = new THREE.Vector3();
+
+  // state machine
+  state: GameState = 'menu';
+  phase: PhaseType = 'intro';
+  phaseKey = 'intro';
+  phaseTimer = 0;
+
+  // run state
+  wave = 0;
+  runTime = 0;
+  /** Debug/telemetry: current arena radius. */
+  get arenaR(): number { return this.arenaRadius(); }
+  score = 0;
+  combo = 0;
+  comboTimer = 0;
+  maxCombo = 0;
+  harmony = 0;
+  xp = 0;
+  xpNeeded = 7;
+  level = 1;
+  kills = 0;
+  fruits = 0;
+  runOranges = 0;
+  upgradeLevels: Record<string, number> = {};
+  private pendingLevelUps = 0;
+  private stats: CapybaraStats = {
+    maxHp: 100, speed: 9.5, dashCooldown: 2, dashDuration: 0.22, magnetRadius: 3.2,
+    auraRadius: 4.2, auraDamage: 12, auraCooldown: 1.15, fruitValue: 1, contactInvuln: 0.6, regenRate: 0,
+  };
+  private regenAccum = 0;
+
+  // spawner
+  private waveBudget = 0;
+  private waveSpawned = 0;
+  private spawnTimer = 0;
+  private fruitTimer = 0;
+  private towerTimer = 0;
+  private chaseSpawnTimer = 0;
+  private chaseTimer = 0;
+  private dying = false;
+  private deathTimer = 0;
+  private auraTimer = 0.6;
+
+  // perf
+  private fpsEma = 60;
+  private perfCheckTimer = 0;
+  private qualityTier = 0; // 0 = best
+  private particleScale = 1;
+
+  private lastFrame = 0;
+  private rafId = 0;
+
+  constructor(canvas: HTMLCanvasElement, platform: PlatformAdapter) {
+    this.platform = platform;
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.rig = new CameraRig(window.innerWidth / window.innerHeight);
+    this.scene.add(this.enemyGroup, this.pickupGroup, this.ringGroup, this.towerGroup, this.shotGroup);
+
+    this.auraDisc = createAuraDisc();
+    this.auraDisc.visible = false;
+
+    window.addEventListener('resize', () => this.resize());
+  }
+
+  async boot(): Promise<void> {
+    // Save & language
+    const adapter = this.platform.saveAdapter();
+    const loaded = await adapter.load();
+    if (loaded) this.save = loaded;
+    setLang(this.save.settings.lang || this.platform.detectLang());
+
+    this.input = new Input();
+    this.particles = new ParticleSystem(this.scene);
+    this.floatText = new FloatTextSystem();
+    this.screenFx = new ScreenFx();
+    this.world = new World(this.scene);
+    this.scene.add(this.auraDisc);
+    this.ui = new UiManager(this);
+
+    this.applySettings();
+    this.bus.on('capybara:dash', (pos: THREE.Vector3, dir: THREE.Vector3) => {
+      this.sfx.dash();
+      this.rig.addFovKick(5);
+      this.rig.addTrauma(0.12);
+      this.platform.haptic('light');
+      this.particles.burst(pos.clone().setY(0.2), {
+        count: Math.round(10 * this.particleScale), color: 0xd9c9a3, speed: 3, up: 1.5,
+        size: 0.5, life: 0.4, gravity: -4, drag: 3,
+      });
+      // Dashing through a totem smashes it (once per dash, see dashTowerHits).
+      this.dashTowerHits.clear();
+      void dir;
+    });
+    this.bus.on('capybara:hurt', (pos: THREE.Vector3) => {
+      this.screenFx.damageVignette(0.95);
+      this.rig.addTrauma(0.5);
+      this.sfx.hurt();
+      this.platform.haptic('heavy');
+      this.particles.burst(pos.clone().setY(1), { count: 10, color: 0xff6b5e, speed: 5, size: 0.4, life: 0.4 });
+    });
+
+    this.setupMenuScene();
+    this.ui.showMenu();
+    this.resize();
+
+    // First user gesture unlocks audio.
+    const unlock = () => {
+      this.sfx.init();
+      this.sfx.resume();
+      this.music.init(this.sfxNoiseBuffer());
+      this.music.setEnabled(this.save.settings.music);
+      this.music.setIntensity(0);
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      window.removeEventListener('touchstart', unlock);
+    };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    window.addEventListener('touchstart', unlock, { passive: true });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.state === 'playing') this.togglePause();
+    });
+
+    // F = fullscreen toggle (anywhere except while typing — we have no inputs).
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyF' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        this.toggleFullscreen();
+      }
+    });
+
+    this.lastFrame = performance.now();
+    const loop = (now: number) => {
+      this.rafId = requestAnimationFrame(loop);
+      const rawDt = Math.min(0.05, (now - this.lastFrame) / 1000);
+      this.lastFrame = now;
+      this.update(rawDt);
+      this.renderer.render(this.scene, this.rig.camera);
+    };
+    this.rafId = requestAnimationFrame(loop);
+  }
+
+  private sfxNoiseBuffer(): AudioBuffer | null {
+    // Music needs its own noise buffer; cheap to generate.
+    try {
+      const AC = window.AudioContext ?? (window as any).webkitAudioContext;
+      const ctx: AudioContext = new AC();
+      const len = ctx.sampleRate;
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      ctx.close();
+      return buf;
+    } catch {
+      return null;
+    }
+  }
+
+  resize(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.rig.resize(w / h);
+  }
+
+  // ================= menu =================
+
+  private setupMenuScene(): void {
+    this.clearEntities();
+    this.menuCapybara = new Capybara(this.bus, this.save.equippedSkin as SkinId, { ...this.stats });
+    this.menuCapybara.pos.set(0, 0, 0);
+    this.menuCapybara.hp = this.menuCapybara.stats.maxHp;
+    this.scene.add(this.menuCapybara.rig.group);
+    this.music?.setIntensity?.(0);
+  }
+
+  goToMenu(): void {
+    this.state = 'menu';
+    this.dying = false;
+    this.ui.hideOverlay();
+    this.ui.hideHud();
+    this.clearEntities();
+    this.setupMenuScene();
+    this.ui.showMenu();
+    this.music.setIntensity(0);
+    this.screenFx.clear();
+  }
+
+  // ================= run lifecycle =================
+
+  startRun(): void {
+    this.ui.hideOverlay();
+    this.ui.hideMenu();
+    // Remove the previous run's capybara FIRST, then clear the field, so no
+    // orphan model is left in the scene between runs.
+    if (this.capybara) {
+      this.capybara.rig.group.parent?.remove(this.capybara.rig.group);
+      this.capybara = null;
+    }
+    this.menuCapybara?.rig.group.parent?.remove(this.menuCapybara.rig.group);
+    this.menuCapybara = null;
+    this.clearEntities();
+
+    // Reset run state.
+    this.runTime = 0;
+    this.score = 0;
+    this.combo = 0;
+    this.comboTimer = 0;
+    this.maxCombo = 0;
+    this.harmony = 0;
+    this.xp = 0;
+    this.xpNeeded = 7;
+    this.level = 1;
+    this.kills = 0;
+    this.fruits = 0;
+    this.runOranges = 0;
+    this.upgradeLevels = {};
+    this.pendingLevelUps = 0;
+    this.wave = 0;
+    this.waveBudget = 0;
+    this.waveSpawned = 0;
+    this.regenAccum = 0;
+    this.dying = false;
+    this.deathTimer = 0;
+    this.time.reset();
+    this.screenFx.clear();
+    this.particles.clear();
+    this.floatText.clear();
+
+    // Stats: base + permanent perks.
+    const s: CapybaraStats = {
+      maxHp: 100, speed: 9.5, dashCooldown: 2.0, dashDuration: 0.22, magnetRadius: 3.2,
+      auraRadius: 4.2, auraDamage: 12, auraCooldown: 1.15, fruitValue: 1, contactInvuln: 0.6, regenRate: 0,
+    };
+    for (const perk of PERKS) {
+      if (this.save.ownedPerks.includes(perk.id)) perk.apply(s as MutableStats);
+    }
+    clampAuraRadius(s);
+    this.stats = s;
+
+    this.capybara = new Capybara(this.bus, this.save.equippedSkin as SkinId, this.stats);
+    this.capybara.hp = this.stats.maxHp;
+    this.capybara.updateBar();
+    this.scene.add(this.capybara.rig.group);
+    this.auraDisc.visible = true;
+
+    // Pond life & first zen towers.
+    this.spawnKoi();
+    this.spawnKoi();
+    this.spawnTower();
+    this.towerTimer = 3;
+
+    this.rig.follow(this.capybara.pos, new THREE.Vector3(), 0.016, true);
+
+    this.state = 'playing';
+    this.phase = 'intro';
+    this.phaseTimer = 7;
+    this.ui.showHud();
+    this.sfx.uiClick();
+    this.music.setIntensity(0.12);
+    this.save.runs++;
+    void this.persist();
+  }
+
+  private clearEntities(): void {
+    for (const e of this.enemies) e.despawn();
+    this.enemies.length = 0;
+    for (const p of this.pickups) p.despawn();
+    this.pickups.length = 0;
+    for (const t of this.towers) { t.despawn(); this.towerPool.push(t); }
+    this.towers.length = 0;
+    for (const s of this.shots) { s.alive = false; s.mesh.visible = false; this.shotPool.push(s); }
+    this.shots.length = 0;
+    for (const k of this.kois) this.towerGroup.remove(k.mesh);
+    this.kois.length = 0;
+    for (const r of this.rings) { r.mesh.visible = false; this.ringPool.push(r.mesh); }
+    this.rings.length = 0;
+  }
+
+  togglePause(): void {
+    if (this.state === 'playing') {
+      this.state = 'paused';
+      this.ui.showPause();
+      this.sfx.uiClick();
+    } else if (this.state === 'paused') {
+      this.state = 'playing';
+      this.ui.hideOverlay();
+      this.sfx.uiClick();
+    }
+  }
+
+  // ================= upgrades & meta =================
+
+  applyUpgrade(id: string): void {
+    const def: UpgradeDef = upgradeById(id);
+    const before = this.stats.auraRadius;
+    def.apply(this.stats);
+    // Aura radius is hard-capped at 1.25x the pond radius (see clampAuraRadius).
+    clampAuraRadius(this.stats);
+    if (id === 'auraRadius' && before >= AURA_RADIUS_MAX - 0.001) {
+      this.toast(t('max_aura'));
+    }
+    if (id === 'maxHp') this.capybara?.heal(25);
+    this.upgradeLevels[id] = (this.upgradeLevels[id] ?? 0) + 1;
+    this.pendingLevelUps = Math.max(0, this.pendingLevelUps - 1);
+
+    // Celebration juice.
+    if (this.capybara) {
+      this.particles.burst(this.capybara.pos.clone().setY(1.5), {
+        count: Math.round(26 * this.particleScale), color: 0xffd76e, color2: 0x7ee081,
+        speed: 7, up: 5, size: 0.55, life: 0.9, gravity: -7,
+      });
+      this.rig.addFovKick(6);
+    }
+    this.sfx.levelUp();
+    this.platform.hapticNotify('success');
+
+    if (this.pendingLevelUps > 0) {
+      this.ui.showUpgrade(this.pickUpgrades(), this.level);
+    } else {
+      this.ui.hideOverlay();
+      this.state = 'playing';
+    }
+  }
+
+  private pickUpgrades(): UpgradeDef[] {
+    const pool = [...UPGRADES];
+    const picks: UpgradeDef[] = [];
+    while (picks.length < 3 && pool.length) {
+      const i = Math.floor(Math.random() * pool.length);
+      picks.push(pool.splice(i, 1)[0]);
+    }
+    return picks;
+  }
+
+  private checkLevelUp(): void {
+    while (this.xp >= this.xpNeeded) {
+      this.xp -= this.xpNeeded;
+      this.level++;
+      this.xpNeeded = 4 + this.level * 3;
+      this.pendingLevelUps++;
+    }
+    if (this.pendingLevelUps > 0 && this.state === 'playing') {
+      this.state = 'upgrade';
+      this.ui.showUpgrade(this.pickUpgrades(), this.level);
+    }
+  }
+
+  handleSkinClick(id: string): void {
+    const def = SKINS.find((s) => s.id === id);
+    if (!def) return;
+    const owned = this.save.ownedSkins.includes(id);
+    if (owned) {
+      this.save.equippedSkin = id;
+      this.toast(t('equipped'));
+      this.sfx.uiClick();
+    } else if (this.save.oranges >= def.price) {
+      this.save.oranges -= def.price;
+      this.save.ownedSkins.push(id);
+      this.save.equippedSkin = id;
+      this.toast(t('bought'));
+      this.sfx.buy();
+      this.platform.hapticNotify('success');
+    } else {
+      this.toast(t('not_enough'));
+      this.sfx.error();
+      return;
+    }
+    void this.persist();
+    this.ui.showSkins();
+  }
+
+  handlePerkClick(id: string): void {
+    const def = PERKS.find((p) => p.id === id);
+    if (!def) return;
+    if (this.save.ownedPerks.includes(id)) { this.sfx.uiClick(); return; }
+    if (this.save.oranges >= def.price) {
+      this.save.oranges -= def.price;
+      this.save.ownedPerks.push(id);
+      this.toast(t('bought'));
+      this.sfx.buy();
+      this.platform.hapticNotify('success');
+    } else {
+      this.toast(t('not_enough'));
+      this.sfx.error();
+      return;
+    }
+    void this.persist();
+    this.ui.showSkins();
+  }
+
+  private toast(msg: string): void { this.ui.toast(msg); }
+
+  applySettings(): void {
+    this.sfx.setEnabled(this.save.settings.sfx);
+    this.music.setEnabled(this.save.settings.music);
+    const tg = this.platform as any;
+    if (typeof tg.setHapticsEnabled === 'function') tg.setHapticsEnabled(this.save.settings.haptics);
+  }
+
+  async persist(): Promise<void> {
+    // Debounce cloud writes.
+    if (this.saveDirtyTimer) clearTimeout(this.saveDirtyTimer);
+    this.saveDirtyTimer = setTimeout(() => {
+      void this.platform.saveAdapter().save(this.save);
+    }, 300);
+  }
+
+  async shareRun(): Promise<void> {
+    const text = t('share_text', { score: this.score, wave: Math.max(1, this.wave) });
+    const ok = await this.platform.share(text);
+    if (!ok) this.toast(text);
+    this.sfx.uiClick();
+  }
+
+  uiClick(): void { this.sfx.uiClick(); }
+
+  toggleFullscreen(): void {
+    this.platform.toggleFullscreen();
+    this.sfx.uiClick();
+  }
+
+  // ================= spawning =================
+
+  private acquireEnemy(type: EnemyType): Enemy {
+    let e = this.enemyPools[type].pop();
+    if (!e) {
+      e = new Enemy(type);
+      this.enemyGroup.add(e.rig.group);
+    }
+    return e;
+  }
+
+  /** True when this wasp's death was caused by exploding on the capybara (no double blast). */
+  private waspDetonated = false;
+
+  private spawnEnemy(type: EnemyType, at?: THREE.Vector3, mini = false): void {
+    const capy = this.capybara;
+    if (!capy) return;
+    let x = 0, z = 0;
+    if (at) {
+      x = at.x; z = at.z;
+    } else {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = this.arenaRadius() + 3 + Math.random() * 3;
+        x = Math.cos(a) * r;
+        z = Math.sin(a) * r;
+        if (Math.hypot(x - capy.pos.x, z - capy.pos.z) > 13) break;
+      }
+    }
+    const scale = this.difficulty();
+    const e = this.acquireEnemy(type);
+    if (type === 'wasp') this.waspDetonated = false;
+    const ranged = type === 'goose' && this.wave >= GOOSE_RANGED_FROM_WAVE;
+    e.spawn(new THREE.Vector3(x, 0, z), scale.hp, scale.speed, ranged, mini);
+    if (ranged) {
+      e.onShoot = (pos, dir) => this.fireFeather(pos, dir);
+    }
+    // Wasps detonate on contact; minis split further wasps handled in killEnemy.
+    e.onTelegraphStart = (pos) => {
+      this.floatText.spawn(pos, '❗', '#ff6b5e', type === 'croc' ? 1.6 : 1.2);
+      if (type === 'croc') this.sfx.crocRoar();
+      else this.sfx.hit();
+      this.rig.addTrauma(type === 'croc' ? 0.25 : 0.12);
+    };
+    e.onLungeStart = (pos, dir) => {
+      this.sfx.crocLunge();
+      this.particles.burst(pos.clone().setY(0.5), {
+        count: Math.round(14 * this.particleScale), color: 0x9db88a, speed: 6, up: 2, size: 0.6, life: 0.5,
+      });
+      void dir;
+    };
+    this.enemies.push(e);
+    // Spawn poof.
+    this.particles.burst(new THREE.Vector3(x, 0.5, z), {
+      count: Math.round(8 * this.particleScale), color: 0x8899aa, speed: 3, up: 1, size: 0.45, life: 0.4, gravity: -2,
+    });
+  }
+
+  /**
+   * Weighted enemy pick per wave. New species gate in over time so each wave
+   * teaches one new threat, then they mix into endless compositions:
+   *  w1-2: goose+mosquito, w3+: snapper, w5+: wasp, w7+: leech.
+   * Occasionally the pick becomes a themed "squad" of a single type.
+   */
+  private pickWaveEnemy(): EnemyType {
+    const w = this.wave;
+    const opts: { type: EnemyType; w: number }[] = [
+      { type: 'mosquito', w: 30 },
+      { type: 'goose', w: w >= 2 ? 22 + Math.min(18, w) : 0 },
+      { type: 'snapper', w: w >= 3 ? 10 + Math.min(10, w - 2) : 0 },
+      { type: 'wasp', w: w >= 5 ? 8 + Math.min(8, w - 4) : 0 },
+      { type: 'leech', w: w >= 7 ? 8 + Math.min(8, w - 6) : 0 },
+    ];
+    // 18% chance: an all-of-one-type squad (adds waves of variety).
+    if (w >= 4 && Math.random() < 0.18) {
+      const squadPool = opts.filter((o) => o.w > 0);
+      const total = squadPool.reduce((s, o) => s + o.w, 0);
+      let r = Math.random() * total;
+      for (const o of squadPool) {
+        r -= o.w;
+        if (r <= 0) {
+          const n = 3 + Math.floor(Math.random() * 3);
+          for (let i = 1; i < n && this.waveSpawned + i < this.waveBudget; i++) this.spawnEnemy(o.type);
+          this.waveSpawned += n - 1;
+          return o.type;
+        }
+      }
+    }
+    const total = opts.reduce((s, o) => s + o.w, 0);
+    let r = Math.random() * total;
+    for (const o of opts) {
+      r -= o.w;
+      if (r <= 0) return o.type;
+    }
+    return 'mosquito';
+  }
+
+  /**
+   * Endless difficulty curve. Early waves ramp linearly (readable), then it
+   * blends into a gentle exponential so late game stays threatening forever
+   * without becoming unplayable. Returns multipliers applied at spawn.
+   */
+  private difficulty(): { hp: number; speed: number } {
+    const w = Math.max(0, this.wave - 1);
+    // Linear component (early clarity) + exponential tail (endless pressure).
+    const hp = (1 + w * 0.14) * Math.pow(1.035, w);
+    const speed = Math.min(1.7, 1 + w * 0.028 + Math.pow(1.012, w) * 0.02);
+    return { hp, speed };
+  }
+
+  private acquirePickup(kind: PickupKind): Pickup {
+    let p = this.pickupPools[kind].pop();
+    if (!p) {
+      p = new Pickup(kind);
+      this.pickupGroup.add(p.group);
+    }
+    return p;
+  }
+
+  private spawnPickup(kind: PickupKind, pos: THREE.Vector3, popIn = true): void {
+    const p = this.acquirePickup(kind);
+    p.spawn(pos, popIn);
+    this.pickups.push(p);
+  }
+
+  /** Current arena radius grows slowly with the wave (see arenaRadius()). */
+  arenaRadius(): number {
+    return Math.min(ARENA_RADIUS + 14, ARENA_RADIUS + Math.max(0, this.wave - 1) * 1.6);
+  }
+
+  private randomFieldPos(avoidPond = true): THREE.Vector3 {
+    const R = this.arenaRadius() - 6;
+    for (let i = 0; i < 12; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * R;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      if (avoidPond && inPond(x, z, 2)) continue;
+      let blocked = false;
+      for (const t of this.towers) {
+        if (t.alive && Math.hypot(x - t.pos.x, z - t.pos.z) < 3) { blocked = true; break; }
+      }
+      if (!blocked) return new THREE.Vector3(x, 0, z);
+    }
+    return new THREE.Vector3(0, 0, 0);
+  }
+
+  // ================= towers =================
+
+  private acquireTower(): Tower {
+    let t = this.towerPool.pop();
+    if (!t) {
+      t = new Tower();
+      this.towerGroup.add(t.rig.group);
+    }
+    return t;
+  }
+
+  private spawnTower(): void {
+    const capy = this.capybara;
+    if (!capy) return;
+    const hpScale = 1 + Math.max(0, this.wave - 1) * 0.18;
+    const t = this.acquireTower();
+    // Towers stand between the player and the chaos: mid-field ring.
+    let pos = this.randomFieldPos();
+    for (let i = 0; i < 8; i++) {
+      const d = Math.hypot(pos.x - capy.pos.x, pos.z - capy.pos.z);
+      if (d > 9 && d < this.arenaRadius() - 8) break;
+      pos = this.randomFieldPos();
+    }
+    t.spawn(pos, hpScale);
+    t.onFire = (p, d) => this.fireTowerBolt(p, d);
+    t.onBroken = (p) => this.onTowerBroken(t, p);
+    this.towers.push(t);
+    this.particles.burst(pos.clone().setY(1.2), {
+      count: Math.round(18 * this.particleScale), color: 0xff5a7a, color2: 0xc84a6e,
+      speed: 5, up: 4, size: 0.5, life: 0.7, gravity: -5,
+    });
+    this.floatText.spawn(pos, '⚠', '#ff5a7a', 1.3);
+  }
+
+  /** Towers touched by the current dash (so one dash smashes a totem once). */
+  private dashTowerHits = new Set<Tower>();
+
+  /** Aura/dash damage applied to a chaos totem. */
+  private damageTower(t: Tower, dmg: number): void {
+    if (!t.alive) return;
+    const dead = t.takeDamage(dmg);
+    this.particles.burst(t.pos.clone().setY(1.6), {
+      count: Math.round(6 * this.particleScale), color: 0xff5a7a, speed: 4, up: 2, size: 0.35, life: 0.35,
+    });
+    this.sfx.hit();
+    if (dead) this.onTowerBroken(t, t.pos.clone());
+  }
+
+  private onTowerBroken(tower: Tower, pos: THREE.Vector3): void {
+    const idx = this.towers.indexOf(tower);
+    if (idx >= 0) this.towers.splice(idx, 1);
+    this.addScore(tower.state.score);
+    this.xp += tower.state.xp;
+    this.harmony = Math.min(100, this.harmony + 10);
+    this.runOranges += 2;
+    this.checkLevelUp();
+    this.floatText.spawn(pos, `+${tower.state.score}`, '#ffd76e', 1.4);
+    this.particles.burst(pos.clone().setY(1.6), {
+      count: Math.round(40 * this.particleScale), color: 0x5a5560, color2: 0xff5a7a,
+      speed: 9, up: 6, size: 0.55, life: 0.9, gravity: -8,
+    });
+    this.time.hitStop(0.04);
+    this.rig.addTrauma(0.35);
+    this.sfx.eatBig();
+    this.platform.hapticNotify('success');
+    for (let i = 0; i < 2; i++) {
+      this.spawnPickup(i === 0 ? 'melon' : 'orange', pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3, 0, (Math.random() - 0.5) * 3)));
+    }
+    tower.despawn();
+    this.towerPool.push(tower);
+  }
+
+  // ================= goose feathers =================
+
+  private acquireShot(kind: 'feather' | 'bolt'): FeatherShot & { kind: 'feather' | 'bolt' } {
+    let s = this.shotPool.pop();
+    if (!s) {
+      const mesh = kind === 'bolt' ? createTowerBolt() : createFeatherProjectile();
+      (mesh as any).__kind = kind;
+      s = { mesh, pos: new THREE.Vector3(), vel: new THREE.Vector3(), life: 0, damage: 0, alive: false, kind };
+      this.shotGroup.add(mesh);
+    } else if ((s.mesh as any).__kind !== kind) {
+      // Pooled shot of a different kind: swap only the visual, keep the object.
+      this.shotGroup.remove(s.mesh);
+      const mesh = kind === 'bolt' ? createTowerBolt() : createFeatherProjectile();
+      (mesh as any).__kind = kind;
+      s.mesh = mesh;
+      this.shotGroup.add(mesh);
+    }
+    s.kind = kind;
+    return s;
+  }
+
+  /** A hostile tower lobs a slow bolt at the capybara. */
+  private fireTowerBolt(from: THREE.Vector3, dir: THREE.Vector3): void {
+    const s = this.acquireShot('bolt');
+    s.alive = true;
+    s.mesh.visible = true;
+    s.pos.copy(from);
+    s.pos.y = 2.4;
+    const d = dir.clone().setY(0);
+    if (d.lengthSq() < 0.001) d.set(0, 0, 1);
+    d.normalize();
+    const capy = this.capybara;
+    if (capy) {
+      const toP = capy.pos.clone().sub(s.pos);
+      const lead = Math.min(1, toP.length() / 26);
+      d.addScaledVector(capy.vel.clone().setY(0).normalize(), lead * 0.3).normalize();
+    }
+    s.vel.copy(d).multiplyScalar(11);
+    s.life = 3.0;
+    s.damage = 12 + Math.max(0, this.wave - 1) * 0.6;
+    s.mesh.position.copy(s.pos);
+    this.shots.push(s);
+    this.sfx.error();
+  }
+
+  private fireFeather(from: THREE.Vector3, dir: THREE.Vector3): void {
+    const s = this.acquireShot('feather');
+    s.alive = true;
+    s.mesh.visible = true;
+    s.pos.copy(from);
+    s.pos.y = 1.25;
+    const d = dir.clone().setY(0);
+    if (d.lengthSq() < 0.001) d.set(0, 0, 1);
+    d.normalize();
+    // Lead the target slightly so dodging matters.
+    const capy = this.capybara;
+    if (capy) {
+      const toP = capy.pos.clone().sub(s.pos);
+      const lead = Math.min(1, toP.length() / (FEATHER_SPEED * 1.4));
+      d.addScaledVector(capy.vel.clone().setY(0).normalize(), lead * 0.35).normalize();
+    }
+    s.vel.copy(d).multiplyScalar(FEATHER_SPEED);
+    s.life = FEATHER_LIFE;
+    s.damage = 7 + Math.max(0, this.wave - 1) * 0.8;
+    s.mesh.position.copy(s.pos);
+    s.mesh.rotation.y = Math.atan2(d.x, d.z);
+    this.shots.push(s);
+    this.sfx.hit();
+    this.particles.burst(s.pos.clone(), {
+      count: Math.round(4 * this.particleScale), color: 0xf0ede2, speed: 2, up: 1, size: 0.28, life: 0.25,
+    });
+  }
+
+  private updateShots(dt: number): void {
+    const capy = this.capybara;
+    if (!capy) return;
+    for (let i = this.shots.length - 1; i >= 0; i--) {
+      const s = this.shots[i];
+      s.life -= dt;
+      s.pos.addScaledVector(s.vel, dt);
+      s.mesh.position.copy(s.pos);
+      s.mesh.rotation.z += dt * 9;
+      let dead = s.life <= 0 || Math.hypot(s.pos.x, s.pos.z) > this.arenaRadius() + 8;
+
+      if (!dead && !capy.invulnerable) {
+        const dx = s.pos.x - capy.pos.x;
+        const dz = s.pos.z - capy.pos.z;
+        const rr = capy.radius + 0.35;
+        if (dx * dx + dz * dz < rr * rr) {
+          dead = true;
+          const dir = s.vel.clone().setY(0).normalize().multiplyScalar(-1);
+          if (capy.takeHit(s.damage, dir.multiplyScalar(0.6))) {
+            this.screenFx.damageVignette(0.6);
+            if (capy.hp <= 0) this.startDying();
+          }
+        }
+      }
+      // Enemy feathers are stopped by towers (friendly fire between chaos units).
+      if (!dead && s.kind === 'feather') {
+        for (const t of this.towers) {
+          if (!t.alive) continue;
+          if (Math.hypot(s.pos.x - t.pos.x, s.pos.z - t.pos.z) < t.state.radius + 0.3) {
+            dead = true;
+            this.particles.burst(s.pos.clone(), { count: 5, color: 0xcfc9b0, speed: 3, size: 0.3, life: 0.3 });
+            break;
+          }
+        }
+      }
+      if (dead) {
+        s.alive = false;
+        s.mesh.visible = false;
+        this.shots.splice(i, 1);
+        this.shotPool.push(s);
+      }
+    }
+  }
+
+  // ================= pond koi =================
+
+  private spawnKoi(): void {
+    if (this.kois.length >= 3) return;
+    const mesh = createKoi();
+    this.towerGroup.add(mesh);
+    this.kois.push({
+      mesh,
+      pos: new THREE.Vector3(POND.x, 0.18, POND.z),
+      angle: Math.random() * Math.PI * 2,
+      speed: 0.5 + Math.random() * 0.4,
+      cooldown: 0,
+    });
+  }
+
+  private updateKois(dt: number): void {
+    const capy = this.capybara;
+    for (const k of this.kois) {
+      k.angle += dt * k.speed;
+      const r = POND.r * 0.62;
+      k.pos.set(POND.x + Math.cos(k.angle) * r, 0.18 + Math.sin(this.runTime * 2 + k.angle) * 0.04, POND.z + Math.sin(k.angle) * r);
+      k.mesh.position.copy(k.pos);
+      k.mesh.rotation.y = -k.angle - Math.PI / 2;
+      k.cooldown = Math.max(0, k.cooldown - dt);
+    }
+  }
+
+  private spawnFruit(): void {
+    const kind: PickupKind = Math.random() < 0.18 ? 'melon' : 'orange';
+    this.spawnPickup(kind, this.randomFieldPos());
+  }
+
+  // ================= phase machine =================
+
+  private setPhase(phase: PhaseType, timer: number): void {
+    this.phase = phase;
+    this.phaseKey = phase;
+    this.phaseTimer = timer;
+  }
+
+  private updatePhases(dt: number): void {
+    const capy = this.capybara;
+    if (!capy) return;
+    this.phaseTimer -= dt;
+
+    switch (this.phase) {
+      case 'intro': {
+        this.fruitTimer -= dt;
+        if (this.fruitTimer <= 0 && this.countFruits() < 6) {
+          this.fruitTimer = 0.9;
+          this.spawnFruit();
+        }
+        if (this.phaseTimer <= 0) {
+          this.wave = 1;
+          this.setPhase('warning', 2.3);
+          this.ui.showBanner(t('banner_wave'), true);
+          this.sfx.waveStart();
+          this.music.setIntensity(0.5);
+        }
+        break;
+      }
+      case 'chill': {
+        this.fruitTimer -= dt;
+        if (this.fruitTimer <= 0 && this.countFruits() < 11) {
+          this.fruitTimer = 0.8;
+          this.spawnFruit();
+        }
+        // Zen towers respawn between waves (growing with the wave, capped).
+        this.towerTimer -= dt;
+        const wanted = this.towersWanted();
+        if (this.towerTimer <= 0 && this.towers.length < wanted) {
+          this.towerTimer = 2.5;
+          this.spawnTower();
+        }
+        // The breather only ends when the field is actually clean — no new
+        // wave can start while stragglers from the previous one are alive.
+        if (this.phaseTimer <= 0 && this.enemies.length === 0) {
+          this.setPhase('warning', 2.3);
+          this.ui.showBanner(t('banner_wave'), true);
+          this.sfx.waveStart();
+          this.music.setIntensity(0.55);
+        }
+        break;
+      }
+      case 'warning': {
+        if (this.phaseTimer <= 0) {
+          if (this.wave % 3 === 0) {
+            // Croc chase wave.
+            this.setPhase('chase', 60);
+            this.chaseTimer = 60;
+            this.chaseSpawnTimer = 3;
+            this.ui.showBanner(t('banner_chase'), true);
+            this.sfx.crocRoar();
+            this.rig.addTrauma(0.6);
+            this.spawnEnemy('croc');
+            this.music.setIntensity(1);
+          } else {
+            this.setPhase('wave', 999);
+            this.waveBudget = 10 + this.wave * 6;
+            this.waveSpawned = 0;
+            this.spawnTimer = 0.2;
+            this.music.setIntensity(Math.min(0.95, 0.35 + this.wave * 0.07));
+            // A couple of towers rise with every second wave.
+            if (this.wave % 2 === 0 && this.towers.length < this.towersWanted() + 1) {
+              this.spawnTower();
+            }
+          }
+        }
+        break;
+      }
+      case 'wave': {
+        this.spawnTimer -= dt;
+        const alive = this.enemies.length;
+        const cap = 40 + this.wave * 4;
+        if (this.spawnTimer <= 0 && this.waveSpawned < this.waveBudget && alive < cap) {
+          this.spawnTimer = Math.max(0.3, 1.35 - this.wave * 0.06);
+          const batch = 1 + Math.floor(Math.random() * Math.min(4, 1 + this.wave / 2.5));
+          for (let i = 0; i < batch && this.waveSpawned < this.waveBudget; i++) {
+            this.spawnEnemy(this.pickWaveEnemy());
+            this.waveSpawned++;
+          }
+        }
+        if (this.waveSpawned >= this.waveBudget && alive === 0) {
+          this.waveCleared();
+        }
+        break;
+      }
+      case 'chase': {
+        // Trickle of minions while Grom hunts.
+        this.chaseSpawnTimer -= dt;
+        if (this.chaseSpawnTimer <= 0 && this.enemies.length < 20) {
+          this.chaseSpawnTimer = 5;
+          for (let i = 0; i < 2; i++) this.spawnEnemy('goose');
+          for (let i = 0; i < 3; i++) this.spawnEnemy('mosquito');
+        }
+        const crocAlive = this.enemies.some((e) => e.type === 'croc');
+        this.chaseTimer -= dt;
+        if ((!crocAlive && this.enemies.length === 0) || this.chaseTimer <= 0) {
+          this.waveCleared();
+        }
+        break;
+      }
+    }
+  }
+
+  private countFruits(): number {
+    let n = 0;
+    for (const p of this.pickups) if (p.alive && (p.kind === 'orange' || p.kind === 'melon')) n++;
+    return n;
+  }
+
+  /** How many towers should stand on the field right now. */
+  private towersWanted(): number {
+    return Math.min(5, 1 + Math.floor(Math.max(0, this.wave - 1) / 2));
+  }
+
+  private waveCleared(): void {
+    this.addScore(this.wave * 20);
+    this.runOranges += 5;
+    this.ui.showBanner(t('banner_wave_cleared'));
+    this.sfx.waveClear();
+    this.wave++;
+    this.setPhase('chill', 11);
+    this.towerTimer = 1.2;
+    this.music.setIntensity(0.12);
+  }
+
+  // ================= combat =================
+
+  private updateAura(dt: number): void {
+    const capy = this.capybara;
+    if (!capy) return;
+
+    // Idle aura disc.
+    this.auraDisc.position.set(capy.pos.x, 0.06, capy.pos.z);
+    this.auraDisc.scale.setScalar(capy.stats.auraRadius);
+    (this.auraDisc.material as THREE.MeshBasicMaterial).opacity = 0.05 + Math.sin(this.runTime * 3) * 0.02;
+
+    this.auraTimer -= dt;
+    if (this.auraTimer > 0) return;
+    this.auraTimer = capy.stats.auraCooldown;
+
+    // Pulse ring visual.
+    this.spawnRing(capy.pos, capy.stats.auraRadius, 0.3, 0x9dffc8, 0.55);
+
+    const r = capy.stats.auraRadius;
+    let hitAny = false;
+    for (const e of [...this.enemies]) {
+      const dx = e.pos.x - capy.pos.x;
+      const dz = e.pos.z - capy.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > r + e.stats.radius) continue;
+      const dir = new THREE.Vector3(dx, 0, dz).normalize();
+      this.damageEnemy(e, capy.stats.auraDamage, dir);
+      hitAny = true;
+    }
+    // The aura also cracks chaos totems — otherwise they are unkillable.
+    for (const t of [...this.towers]) {
+      if (!t.alive) continue;
+      const dx = t.pos.x - capy.pos.x;
+      const dz = t.pos.z - capy.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > r + t.state.radius) continue;
+      this.damageTower(t, capy.stats.auraDamage);
+      hitAny = true;
+    }
+    this.sfx.pulse();
+    if (hitAny) this.platform.haptic('light');
+  }
+
+  private spawnRing(at: THREE.Vector3, toR: number, dur: number, color: number, opacity: number): void {
+    let mesh = this.ringPool.pop();
+    if (!mesh) {
+      mesh = createPulseRing();
+      this.ringGroup.add(mesh);
+    }
+    mesh.visible = true;
+    mesh.position.set(at.x, 0.1, at.z);
+    (mesh.material as THREE.MeshBasicMaterial).color.set(color);
+    (mesh.material as THREE.MeshBasicMaterial).opacity = opacity;
+    this.rings.push({ mesh, t: 0, dur, fromR: 0.4, toR, color: new THREE.Color(color) });
+  }
+
+  private updateRings(dt: number): void {
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
+      r.t += dt;
+      const k = Math.min(1, r.t / r.dur);
+      const ease = 1 - (1 - k) * (1 - k);
+      const radius = r.fromR + (r.toR - r.fromR) * ease;
+      r.mesh.scale.setScalar(radius);
+      (r.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - k) * 0.55);
+      if (k >= 1) {
+        r.mesh.visible = false;
+        this.ringPool.push(r.mesh);
+        this.rings.splice(i, 1);
+      }
+    }
+  }
+
+  private damageEnemy(e: Enemy, dmg: number, dir: THREE.Vector3): void {
+    const fromDir = this.capybara
+      ? new THREE.Vector3().subVectors(e.pos, this.capybara.pos).normalize()
+      : undefined;
+    const dead = e.takeDamage(dmg, dir, 7, fromDir);
+    // Impact juice.
+    const hitPos = e.pos.clone();
+    hitPos.y = e.type === 'mosquito' ? e.pos.y : 0.8;
+    this.particles.burstDir(hitPos, dir, {
+      count: Math.round(6 * this.particleScale), color: e.type === 'goose' ? 0xffffff : e.type === 'croc' ? 0x7fb069 : 0x9c8cff,
+      speed: 5, size: 0.35, life: 0.35,
+    });
+    this.sfx.hit();
+    if (dead) this.killEnemy(e, dir);
+  }
+
+  private killEnemy(e: Enemy, dir: THREE.Vector3): void {
+    const idx = this.enemies.indexOf(e);
+    if (idx >= 0) this.enemies.splice(idx, 1);
+    e.despawn();
+    this.enemyPools[e.type].push(e);
+
+    this.kills++;
+    this.combo++;
+    this.comboTimer = COMBO_WINDOW;
+    if (this.combo > this.maxCombo) this.maxCombo = this.combo;
+    if (this.combo >= 5 && this.combo % 5 === 0 && this.capybara) {
+      this.floatText.spawn(this.capybara.pos, `x${this.combo}!`, '#ffb347', 1.35);
+    }
+    this.addScore(e.stats.score);
+
+    // Death juice.
+    const deathColor = e.type === 'goose' ? 0xf0ede2 : e.type === 'croc' ? 0x6faf5f : 0x8f86c9;
+    this.particles.burst(e.pos.clone().setY(e.type === 'mosquito' ? e.pos.y : 0.8), {
+      count: Math.round((e.isBoss ? 60 : 16) * this.particleScale), color: deathColor, color2: 0xffd76e,
+      speed: e.isBoss ? 11 : 6.5, up: 3.5, size: e.isBoss ? 0.7 : 0.45, life: e.isBoss ? 1 : 0.55,
+    });
+    this.floatText.spawn(e.pos, `+${e.stats.score}`, '#ffe9a8', e.isBoss ? 1.6 : 1);
+
+    // XP orb drop.
+    this.spawnPickup('xp', e.pos.clone().setY(0));
+
+    // Wasp detonates where it died — hurts the capybara if it was standing there
+    // (skip when it already exploded from contact, to avoid double damage).
+    if (e.type === 'wasp' && !this.waspDetonated && this.capybara && !this.dying) {
+      const wp = e.pos.clone();
+      this.particles.burst(wp.clone().setY(1.5), {
+        count: Math.round(18 * this.particleScale), color: 0xf5c518, color2: 0xff6b3d,
+        speed: 8, up: 3, size: 0.45, life: 0.5, gravity: -4,
+      });
+      this.sfx.hit();
+      this.rig.addTrauma(0.2);
+      const d = Math.hypot(this.capybara.pos.x - wp.x, this.capybara.pos.z - wp.z);
+      if (d < 3.2 && !this.capybara.invulnerable) {
+        const dir2 = new THREE.Vector3(this.capybara.pos.x - wp.x, 0, this.capybara.pos.z - wp.z).normalize();
+        if (this.capybara.takeHit(e.stats.damage * 0.8, dir2.multiplyScalar(1.2))) {
+          this.screenFx.damageVignette(0.5);
+          if (this.capybara.hp <= 0) this.startDying();
+        }
+      }
+    }
+
+    // Leech splits into two minis (once) — a reason to save your dash.
+    if (e.type === 'leech' && !e.isMini) {
+      for (const s of [-1, 1]) {
+        const off = new THREE.Vector3(s * 1.1, 0, (Math.random() - 0.5) * 0.8);
+        this.spawnEnemy('leech', e.pos.clone().add(off), true);
+      }
+    }
+
+    if (e.isBoss) {
+      this.time.hitStop(0.09);
+      this.time.slowMo(0.3, 0.7);
+      this.rig.addTrauma(0.8);
+      this.screenFx.flash('#fff3d6', 0.5, 350);
+      this.sfx.bossDown();
+      this.platform.hapticNotify('success');
+      this.ui.showBanner(t('banner_croc_dead'));
+      // Fruit shower.
+      for (let i = 0; i < 6; i++) {
+        const off = new THREE.Vector3((Math.random() - 0.5) * 4, 0, (Math.random() - 0.5) * 4);
+        this.spawnPickup(i === 0 ? 'melon' : 'orange', e.pos.clone().add(off));
+      }
+    } else {
+      this.time.hitStop(0.028);
+      this.rig.addTrauma(0.1);
+      // Small fruit drop chance.
+      if (Math.random() < 0.1) this.spawnPickup('orange', e.pos.clone());
+    }
+    void dir;
+  }
+
+  private addScore(base: number): void {
+    const mult = 1 + Math.max(0, this.combo - 1) * 0.1;
+    this.score += Math.round(base * mult);
+  }
+
+  private zenBurst(): void {
+    const capy = this.capybara;
+    if (!capy) return;
+    this.harmony = 0;
+    const R = 15;
+    this.spawnRing(capy.pos, R, 0.55, 0xffe28a, 0.8);
+    this.spawnRing(capy.pos, R * 0.7, 0.4, 0xffffff, 0.6);
+    this.screenFx.flash('#fffbe8', 0.6, 300);
+    this.rig.addTrauma(0.65);
+    this.rig.addFovKick(8);
+    this.time.hitStop(0.05);
+    this.sfx.zenBurst();
+    this.platform.haptic('heavy');
+    this.platform.hapticNotify('success');
+    this.ui.showBanner(t('banner_zenburst'));
+    capy.heal(15);
+    this.particles.burst(capy.pos.clone().setY(1), {
+      count: Math.round(50 * this.particleScale), color: 0xffe28a, color2: 0x9dffc8,
+      speed: 12, up: 6, size: 0.6, life: 1, gravity: -6,
+    });
+    for (const e of [...this.enemies]) {
+      const d = Math.hypot(e.pos.x - capy.pos.x, e.pos.z - capy.pos.z);
+      if (d < R + e.stats.radius) {
+        const dir = new THREE.Vector3(e.pos.x - capy.pos.x, 0, e.pos.z - capy.pos.z).normalize();
+        this.damageEnemy(e, capy.stats.auraDamage * 3, dir);
+      }
+    }
+    // Zen burst shatters totems too.
+    for (const t of [...this.towers]) {
+      if (!t.alive) continue;
+      const d = Math.hypot(t.pos.x - capy.pos.x, t.pos.z - capy.pos.z);
+      if (d < R + t.state.radius) this.damageTower(t, capy.stats.auraDamage * 3);
+    }
+    this.addScore(50);
+  }
+
+  private updateTowers(dt: number): void {
+    const capy = this.capybara;
+    for (const t of this.towers) {
+      t.update(dt);
+      if (!capy || !t.alive) continue;
+      const d = Math.hypot(t.pos.x - capy.pos.x, t.pos.z - capy.pos.z);
+      t.pulseTimer -= dt;
+      if (t.pulseTimer <= 0 && d > 2.5 && d < t.state.range) {
+        t.pulseTimer = t.state.fireCooldown * (0.8 + Math.random() * 0.4);
+        t.onFire?.(t.pos.clone().setY(2.4), new THREE.Vector3().subVectors(capy.pos, t.pos));
+      }
+    }
+  }
+
+  /** The pond heals the capybara — but also feeds the croc. Risk & reward. */
+  private updatePond(dt: number): void {
+    const capy = this.capybara;
+    if (!capy || this.dying) return;
+    if (inPond(capy.pos.x, capy.pos.z, -0.6)) {
+      if (capy.hp < capy.stats.maxHp) {
+        capy.heal(POND_HEAL_PER_SEC * dt);
+        if (Math.random() < dt * 6) {
+          this.particles.burst(capy.pos.clone().setY(0.3), {
+            count: Math.round(2 * this.particleScale), color: 0x8affd8, speed: 1.5, up: 2.5,
+            size: 0.35, life: 0.6, gravity: -3,
+          });
+        }
+      }
+      for (const e of this.enemies) {
+        if (e.isBoss && inPond(e.pos.x, e.pos.z)) {
+          e.hp = Math.min(e.maxHp, e.hp + POND_CROC_HEAL_PER_SEC * dt);
+          e.bar.set(e.hpFraction);
+        }
+      }
+    }
+  }
+
+  private updateContacts(): void {
+    const capy = this.capybara;
+    if (!capy || this.dying) return;
+    for (const e of this.enemies) {
+      if (e.attackCd > 0) continue;
+      const dx = e.pos.x - capy.pos.x;
+      const dz = e.pos.z - capy.pos.z;
+      const rr = e.stats.radius + capy.radius;
+      if (dx * dx + dz * dz > rr * rr) continue;
+      const dir = new THREE.Vector3(-dx, 0, -dz).normalize();
+
+      // Wasp: explodes on contact and dies.
+      if (e.type === 'wasp') {
+        e.attackCd = 99;
+        this.waspDetonated = true;
+        if (!capy.invulnerable && capy.takeHit(e.stats.damage, dir.multiplyScalar(1.3))) {
+          this.screenFx.damageVignette(0.5);
+        }
+        this.particles.burst(e.pos.clone().setY(1.5), {
+          count: Math.round(18 * this.particleScale), color: 0xf5c518, color2: 0xff6b3d,
+          speed: 8, up: 3, size: 0.45, life: 0.5, gravity: -4,
+        });
+        this.sfx.hit();
+        this.rig.addTrauma(0.3);
+        this.killEnemy(e, dir);
+        if (capy.hp <= 0) this.startDying();
+        continue;
+      }
+
+      // Leech: lifesteal — heals itself for what it drains (only if it landed a hit).
+      const isLeech = e.type === 'leech';
+      const wasHp = capy.hp;
+      e.attackCd = 0.9;
+      const dmgMul = e.isBoss && e.crocState === 'lunge' ? 1.35 : 1;
+      const hit = capy.takeHit(e.stats.damage * dmgMul, dir.multiplyScalar(e.isBoss ? 1.6 : 1));
+      if (hit && isLeech) {
+        const drained = Math.min(wasHp - capy.hp, wasHp);
+        e.hp = Math.min(e.maxHp, e.hp + drained * 0.7);
+        e.bar.set(e.hpFraction);
+        this.particles.burst(e.pos.clone().setY(1), {
+          count: Math.round(5 * this.particleScale), color: 0xb56aa5, speed: 3, up: 2, size: 0.3, life: 0.4, gravity: -3,
+        });
+      }
+      if (hit && e.isBoss && e.crocState === 'lunge') {
+        this.time.hitStop(0.05);
+        this.rig.addTrauma(0.7);
+      }
+      if (capy.hp <= 0) this.startDying();
+    }
+  }
+
+  private startDying(): void {
+    const capy = this.capybara;
+    if (!capy || this.dying) return;
+    this.dying = true;
+    this.deathTimer = 1.15;
+    this.time.slowMo(0.22, 1.0);
+    capy.rig.group.visible = false;
+    this.auraDisc.visible = false;
+    this.particles.burst(capy.pos.clone().setY(1), {
+      count: Math.round(46 * this.particleScale), color: 0x9a6b45, color2: 0xffd76e,
+      speed: 9, up: 5, size: 0.6, life: 0.9,
+    });
+    this.screenFx.damageVignette(1);
+    this.screenFx.flash('#ff8d7a', 0.35, 500);
+    this.rig.addTrauma(0.9);
+    this.sfx.gameOver();
+    this.platform.hapticNotify('error');
+    this.music.setIntensity(0);
+  }
+
+  private finalizeGameOver(): void {
+    this.state = 'gameover';
+    const newRecord = this.score > this.save.bestScore;
+    if (newRecord) this.save.bestScore = this.score;
+    if (this.runTime > this.save.bestTime) this.save.bestTime = this.runTime;
+    if (this.wave > this.save.bestWave) this.save.bestWave = this.wave;
+    this.save.oranges += this.runOranges;
+    void this.persist();
+    this.ui.showGameOver({
+      score: this.score,
+      time: this.runTime,
+      wave: Math.max(1, this.wave),
+      fruits: this.fruits,
+      kills: this.kills,
+      maxCombo: this.maxCombo,
+      newRecord,
+      orangesEarned: this.runOranges,
+    });
+  }
+
+  // ================= main update =================
+
+  private update(rawDt: number): void {
+    // FPS tracking & adaptive quality.
+    const instFps = rawDt > 0 ? 1 / rawDt : 60;
+    this.fpsEma += (instFps - this.fpsEma) * 0.05;
+    this.perfCheckTimer -= rawDt;
+    if (this.perfCheckTimer <= 0) {
+      this.perfCheckTimer = 2.5;
+      if (this.fpsEma < 42 && this.qualityTier < 3) {
+        this.qualityTier++;
+        this.applyQualityTier();
+      }
+    }
+
+    this.input.update();
+    const dt = this.time.update(rawDt);
+
+    switch (this.state) {
+      case 'menu':
+        this.updateMenu(rawDt);
+        break;
+      case 'playing':
+        this.updatePlaying(dt, rawDt);
+        break;
+      case 'gameover':
+        // Settle particles slowly behind the overlay.
+        this.particles.update(rawDt * 0.4);
+        this.world.update(rawDt);
+        this.floatText.update(this.rig.camera, window.innerWidth, window.innerHeight, rawDt);
+        break;
+      case 'upgrade':
+      case 'paused':
+        // Frozen sim; UI on top.
+        break;
+    }
+    this.music.update();
+  }
+
+  private applyQualityTier(): void {
+    const tiers = [Math.min(2, window.devicePixelRatio), 1.5, 1.25, 1];
+    this.renderer.setPixelRatio(tiers[this.qualityTier]);
+    this.particleScale = [1, 0.7, 0.5, 0.35][this.qualityTier];
+    this.rig.setShakeEnabled(this.qualityTier < 3);
+  }
+
+  private updateMenu(dt: number): void {
+    const capy = this.menuCapybara;
+    if (capy) {
+      capy.update(dt, new THREE.Vector2(0, 0));
+      this.rig.menuOrbit(capy.pos, dt);
+    }
+    this.world.update(dt);
+    this.particles.update(dt);
+    this.floatText.update(this.rig.camera, window.innerWidth, window.innerHeight, dt);
+    if (this.input.consumePause()) { /* nothing in menu */ }
+    this.input.consumeDash();
+  }
+
+  private updatePlaying(dt: number, rawDt: number): void {
+    const capy = this.capybara;
+    if (!capy) return;
+
+    // Pause key.
+    if (this.input.consumePause()) { this.togglePause(); return; }
+
+    if (!this.dying) {
+      this.runTime += dt;
+
+      // Dash.
+      if (this.input.consumeDash()) {
+        if (capy.tryDash(this.input.move)) { /* juice via event */ }
+      }
+      // Dash dust trail.
+      if (capy.dashing && Math.random() < 0.7) {
+        this.particles.burst(capy.pos.clone().setY(0.2), {
+          count: Math.round(2 * this.particleScale), color: 0xd9c9a3, speed: 1.5, up: 1, size: 0.4, life: 0.3, gravity: -3,
+        });
+      }
+
+      capy.update(dt, this.input.move, this.camTarget);
+
+      // Dashing through a totem smashes it for heavy damage (once per totem per dash).
+      if (capy.dashing) {
+        for (const t of [...this.towers]) {
+          if (!t.alive || this.dashTowerHits.has(t)) continue;
+          const d = Math.hypot(t.pos.x - capy.pos.x, t.pos.z - capy.pos.z);
+          if (d < t.state.radius + capy.radius + 0.4) {
+            this.dashTowerHits.add(t);
+            this.damageTower(t, capy.stats.auraDamage * 2.5);
+            this.time.hitStop(0.03);
+            this.rig.addTrauma(0.25);
+          }
+        }
+      }
+
+      // Regen.
+      if (this.stats.regenRate > 0 && capy.hp < capy.stats.maxHp) {
+        this.regenAccum += this.stats.regenRate * dt;
+        if (this.regenAccum >= 1) {
+          const heal = Math.floor(this.regenAccum);
+          this.regenAccum -= heal;
+          capy.heal(heal);
+        }
+      }
+
+      this.updatePhases(dt);
+      this.updateAura(dt);
+      this.updateEnemies(dt);
+      this.updateTowers(dt);
+      this.updateShots(dt);
+      this.updateKois(dt);
+      this.updatePond(dt);
+      this.updateContacts();
+      this.updatePickups(dt);
+      capy.updateBar();
+
+      // Combo decay.
+      if (this.combo > 0) {
+        this.comboTimer -= dt;
+        if (this.comboTimer <= 0) this.combo = 0;
+      }
+
+      // Zen burst when harmony is full.
+      if (this.harmony >= 100) this.zenBurst();
+    } else {
+      this.deathTimer -= rawDt;
+      if (this.deathTimer <= 0) {
+        this.finalizeGameOver();
+        return;
+      }
+    }
+
+    // Camera & FX.
+    this.rig.follow(capy.pos, capy.vel, rawDt, false, this.arenaRadius());
+    this.particles.update(dt);
+    this.updateRings(dt);
+    this.world.update(rawDt);
+    this.floatText.update(this.rig.camera, window.innerWidth, window.innerHeight, rawDt);
+
+    // HUD.
+    this.ui.updateHud({
+      hp: capy.hp,
+      maxHp: capy.stats.maxHp,
+      xp: this.xp,
+      xpNeeded: this.xpNeeded,
+      level: this.level,
+      harmony: this.harmony,
+      score: this.score,
+      combo: this.combo,
+      wave: this.wave,
+      phaseKey: this.phaseKey,
+      time: this.runTime,
+      runOranges: this.runOranges,
+    }, capy.dashCooldownFraction);
+  }
+
+  private updateEnemies(dt: number): void {
+    const capy = this.capybara!;
+    const enemies = this.enemies;
+    // Pairwise separation (cheap for n < ~50).
+    for (let i = 0; i < enemies.length; i++) {
+      const a = enemies[i];
+      for (let j = i + 1; j < enemies.length; j++) {
+        const b = enemies[j];
+        const dx = b.pos.x - a.pos.x;
+        const dz = b.pos.z - a.pos.z;
+        const rr = (a.stats.radius + b.stats.radius) * 0.9;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < rr * rr && d2 > 0.0001) {
+          const d = Math.sqrt(d2);
+          const push = (rr - d) * 0.5;
+          const nx = dx / d, nz = dz / d;
+          if (!a.isBoss) { a.pos.x -= nx * push; a.pos.z -= nz * push; }
+          if (!b.isBoss) { b.pos.x += nx * push; b.pos.z += nz * push; }
+        }
+      }
+    }
+    for (const e of enemies) {
+      e.update(dt, capy.pos, capy.radius, new THREE.Vector3());
+    }
+  }
+
+  private updatePickups(dt: number): void {
+    const capy = this.capybara!;
+    const magnetR = capy.stats.magnetRadius;
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const p = this.pickups[i];
+      const collected = p.update(dt, capy.pos, magnetR, capy.radius + 0.4, 14);
+      if (collected) {
+        this.collectPickup(p);
+        p.despawn();
+        this.pickups.splice(i, 1);
+        this.pickupPools[p.kind].push(p);
+      }
+    }
+  }
+
+  private collectPickup(p: Pickup): void {
+    const capy = this.capybara!;
+    if (p.kind === 'xp') {
+      this.xp += p.def.value;
+      this.particles.burst(p.pos.clone(), { count: 4, color: 0xb8ff5e, speed: 2.5, up: 1.5, size: 0.3, life: 0.3, gravity: -2 });
+      this.checkLevelUp();
+      return;
+    }
+    // Fruit.
+    this.fruits++;
+    this.runOranges += p.def.value;
+    this.harmony = Math.min(100, this.harmony + p.def.harmony);
+    capy.heal(p.def.heal);
+    this.addScore(10 * this.stats.fruitValue * p.def.value);
+    this.particles.burst(p.pos.clone(), {
+      count: Math.round((p.kind === 'melon' ? 22 : 12) * this.particleScale),
+      color: p.kind === 'melon' ? 0x5fd35e : 0xffa63e, color2: 0xffe28a,
+      speed: 5, up: 3, size: 0.4, life: 0.5,
+    });
+    this.floatText.spawn(p.pos, `+${p.def.value * this.stats.fruitValue}🍊`, p.kind === 'melon' ? '#8fe08a' : '#ffc36e', p.kind === 'melon' ? 1.3 : 1);
+    if (p.kind === 'melon') {
+      this.sfx.eatBig();
+      this.rig.addTrauma(0.12);
+      this.time.hitStop(0.02);
+    } else {
+      this.sfx.pickup(this.combo);
+    }
+    this.platform.haptic('soft');
+  }
+}
