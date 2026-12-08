@@ -45,7 +45,7 @@ export const FEATHER_LIFE = 3.2;
 export const FEATHER_COOLDOWN = 2.8;
 // Geese spawn at the arena edge (~44u away) and must be able to harass the
 // player well before they close in, so the firing range is large.
-export const FEATHER_RANGE = 30;
+export const FEATHER_RANGE = 13; // was 30 — geese shot across the whole arena
 
 export type CrocState = 'chase' | 'telegraph' | 'lunge' | 'recover' | 'stunned';
 
