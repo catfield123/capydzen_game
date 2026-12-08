@@ -211,6 +211,7 @@ export class Game {
     this.ui.showMenu();
     this.updateOrientation(); // must run before the first resize() (virtual landscape)
     this.resize();
+    this.applyQualityTier(); // set pixelRatio at boot (was only applied on downgrades)
 
     // User gestures unlock audio. Telegram/iOS webviews can suspend the
     // context again (app switch, incoming call), so we keep re-resuming on
@@ -1571,7 +1572,10 @@ export class Game {
   }
 
   private applyQualityTier(): void {
-    const tiers = [Math.min(2, window.devicePixelRatio), 1.5, 1.25, 1];
+    // Resolution is the last thing we sacrifice: tiers 0-1 keep full
+    // device sharpness (capped 2x), only heavy particles/shake drop first.
+    const pr = Math.min(2, window.devicePixelRatio || 1);
+    const tiers = [pr, pr, 1.5, 1];
     this.renderer.setPixelRatio(tiers[this.qualityTier]);
     this.particleScale = [1, 0.7, 0.5, 0.35][this.qualityTier];
     this.rig.setShakeEnabled(this.qualityTier < 3);
