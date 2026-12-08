@@ -427,8 +427,17 @@ export class Enemy {
     const speed = this.stats.speed * this.speedScale;
     this.wobblePhase += dt * 11;
     if (this.snapState === 'dive') {
-      // Committed dive: hold the locked direction, no steering.
-      return this.chargeDir.clone().multiplyScalar(speed * 1.35);
+      // Committed dive: hold the locked direction, no steering — but with a
+      // timeout AND an arena abort, otherwise a missed dive flies off the map
+      // and the wasp gets stuck outside forever.
+      this.snapTimer -= dt;
+      const outside = Math.hypot(this.pos.x, this.pos.z) > ARENA_RADIUS + 1;
+      if (this.snapTimer <= 0 || outside) {
+        this.snapState = 'walk';
+        this.snapTimer = 1.4 + Math.random();
+      } else {
+        return this.chargeDir.clone().multiplyScalar(speed * 1.35);
+      }
     }
     // Fly phase: strafe around the player at mid range until the dive cooldown pops.
     this.snapTimer -= dt;

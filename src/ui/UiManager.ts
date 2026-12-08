@@ -455,8 +455,8 @@ export class UiManager {
     `);
     el.querySelector('[data-act="resume"]')?.addEventListener('click', () => { this.game.togglePause(); });
     el.querySelector('[data-act="fs"]')?.addEventListener('click', () => { this.game.toggleFullscreen(); });
-    el.querySelector('[data-act="restart"]')?.addEventListener('click', () => { this.game.startRun(); });
-    el.querySelector('[data-act="menu"]')?.addEventListener('click', () => { this.game.goToMenu(); });
+    el.querySelector('[data-act="restart"]')?.addEventListener('click', () => { this.game.bankRunOranges(); this.game.startRun(); });
+    el.querySelector('[data-act="menu"]')?.addEventListener('click', () => { this.game.bankRunOranges(); this.game.goToMenu(); });
     this.refreshTexts(el);
   }
 

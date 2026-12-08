@@ -582,6 +582,17 @@ export class Game {
     }, 300);
   }
 
+  /** Bank collected oranges when a run is abandoned from the pause menu,
+   *  so pressing «Заново»/«В меню» never eats the progress. Zeroes the counter
+   *  so a later death screen can't double-bank the same oranges. */
+  bankRunOranges(): void {
+    if (this.runOranges > 0) {
+      this.save.oranges += this.runOranges;
+      this.runOranges = 0;
+      void this.persist();
+    }
+  }
+
   async shareRun(): Promise<void> {
     const text = t('share_text', { score: this.score, wave: Math.max(1, this.wave) });
     // Native rich-share card (WebApp.shareMessage, Bot API 8.0+) — optional:
