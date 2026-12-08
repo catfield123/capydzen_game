@@ -273,7 +273,12 @@ html, body {
 
 /* ---------- Overlay screens ---------- */
 .screen-overlay {
-  position: absolute; inset: 0; z-index: 20;
+  /* explicit px box from --lw/--lh (set in Game.resize): stretch-based
+     inset:0 can desync inside the rotated fixed #app on some WebViews */
+  position: absolute; left: 0; top: 0;
+  width: var(--lw, 100%); height: var(--lh, 100%);
+  touch-action: pan-y; /* rotated view: keep vertical touch scrolling alive */
+  z-index: 20;
   display: flex; align-items: center; justify-content: center;
   justify-content: safe center; /* don't clip the top when content overflows */
   background: rgba(8, 14, 9, 0.55);
@@ -287,7 +292,10 @@ html, body {
 
 /* ---------- Menu ---------- */
 .menu-screen {
-  position: absolute; inset: 0; z-index: 20;
+  position: absolute; left: 0; top: 0;
+  width: var(--lw, 100%); height: var(--lh, 100%);
+  touch-action: pan-y;
+  z-index: 20;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   justify-content: safe center;
   gap: 16px;
@@ -307,6 +315,15 @@ html, body {
 }
 @keyframes title-float { from { transform: translateY(0) rotate(-1deg); } to { transform: translateY(-8px) rotate(1deg); } }
 .game-subtitle { font-size: clamp(14px, calc(0.026 * var(--lw, 100vw)), 19px); color: var(--text-dim); font-weight: 600; max-width: 560px; text-shadow: 0 1px 4px rgba(0,0,0,0.6); }
+
+/* Rotated logical view is SHORT (~390px): compact the menu so it fits
+   without scrolling on every device. */
+body.rotated .menu-screen { gap: 6px; padding: 8px 12px; padding-right: calc(12px + var(--chrome-right, 0px)); }
+body.rotated .game-title { font-size: clamp(28px, 0.05 * var(--lw, 100vw), 52px); line-height: 0.92; }
+body.rotated .game-subtitle { font-size: clamp(12px, 0.022 * var(--lw, 100vw), 15px); max-width: 92%; }
+body.rotated .menu-buttons { gap: 8px; margin-top: 2px; }
+body.rotated .menu-buttons .btn.big { padding: 12px 34px; }
+body.rotated .menu-best { font-size: 12px; }
 .menu-buttons { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; align-items: center; }
 .menu-buttons .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
 .menu-best { font-size: 14px; color: var(--text-dim); font-weight: 700; }

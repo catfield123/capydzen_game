@@ -103,6 +103,20 @@ export class UiManager {
     this.uiRoot.appendChild(el);
     this.menu = el;
 
+    // Hidden diagnostics gesture: long-press the title ~1s to toggle the
+    // geometry overlay — works even when the menu UI is broken on a device.
+    const titleEl = el.querySelector('.game-title');
+    if (titleEl) {
+      let pressTimer: ReturnType<typeof setTimeout> | null = null;
+      const stop = (): void => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
+      titleEl.addEventListener('pointerdown', () => {
+        pressTimer = setTimeout(() => { pressTimer = null; this.game.toggleDebug(); this.game.uiClick(); }, 900);
+      });
+      titleEl.addEventListener('pointerup', stop);
+      titleEl.addEventListener('pointercancel', stop);
+      titleEl.addEventListener('pointerleave', stop);
+    }
+
     el.querySelectorAll<HTMLButtonElement>('.lang-btn').forEach((b) => {
       b.addEventListener('click', () => {
         const lang = b.dataset.lang as 'ru' | 'en';

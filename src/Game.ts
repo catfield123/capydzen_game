@@ -311,7 +311,10 @@ export class Game {
     // (physical top -> local right). Tell the UI via a CSS var; it pads the
     // menu/overlays so nothing hides under the Telegram close button.
     const tgInset = (window as unknown as { Telegram?: { WebApp?: { safeAreaInset?: { top?: number } } } }).Telegram?.WebApp?.safeAreaInset?.top ?? 0;
-    const chrome = this.virtualLandscape ? Math.max(56, Math.ceil(tgInset) || 56) : 0;
+    // Clamp! A WebView reporting a garbage-safe inset (hundreds of px) used to
+    // push padding-right to half the screen, and overflow-x:hidden then
+    // clipped the whole menu at a mid-screen seam.
+    const chrome = this.virtualLandscape ? Math.min(96, Math.max(56, Math.ceil(tgInset) || 56)) : 0;
     root.setProperty('--chrome-right', `${chrome}px`);
     this.renderer.setSize(w, h, false);
     this.rig.resize(w / h);
@@ -328,17 +331,23 @@ export class Game {
   private applyRotGeometry(): void {
     const app = document.getElementById('app');
     if (!app) return;
+    // #ui-root gets the SAME explicit px box as #app: some WebViews resolve
+    // inset:0 stretch-sizing inside a transformed fixed ancestor against the
+    // PRE-rotation size, clipping the menu at a half-width seam.
+    const ui = document.getElementById('ui-root');
     if (this.virtualLandscape) {
       const W = window.innerWidth, H = window.innerHeight;
       app.style.width = `${H}px`;
       app.style.height = `${W}px`;
       app.style.transformOrigin = '0 0';
       app.style.transform = `translate(0px, ${H}px) rotate(-90deg)`;
+      if (ui) { ui.style.width = `${H}px`; ui.style.height = `${W}px`; }
     } else {
       app.style.width = '';
       app.style.height = '';
       app.style.transform = '';
       app.style.transformOrigin = '';
+      if (ui) { ui.style.width = ''; ui.style.height = ''; }
     }
   }
 
