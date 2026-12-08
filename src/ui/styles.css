@@ -280,6 +280,7 @@ html, body {
   backdrop-filter: blur(3px);
   animation: overlay-in 0.25s ease-out;
   padding: calc(14px + var(--safe-top)) calc(14px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(14px + var(--safe-left));
+  padding-right: calc(14px + var(--chrome-right, 0px)); /* keep clear of TG chrome */
   overflow-y: auto;
 }
 @keyframes overlay-in { from { opacity: 0; } }
@@ -291,6 +292,7 @@ html, body {
   justify-content: safe center;
   gap: 16px;
   padding: calc(16px + var(--safe-top)) 16px calc(16px + var(--safe-bottom));
+  padding-right: calc(16px + var(--chrome-right, 0px)); /* keep clear of TG chrome */
   overflow-y: auto; /* landscape logical height is short — must scroll */
   overscroll-behavior: contain;
   text-align: center;

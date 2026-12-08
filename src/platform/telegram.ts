@@ -1,6 +1,9 @@
 import { CloudSaveAdapter } from './save';
 import type { HapticStyle, PlatformAdapter, SaveAdapter } from './types';
 
+/** Direct link to this mini app (bot + app name). Shared from inside TG. */
+const TG_APP_LINK = 'https://t.me/capydzen_game_bot/game';
+
 declare global {
   interface Window {
     Telegram?: any;
@@ -100,7 +103,10 @@ export class TelegramAdapter implements PlatformAdapter {
    * way to post into a chat from a Mini App (there is no direct post API).
    */
   async share(text: string): Promise<boolean> {
-    const url = encodeURIComponent(`${location.origin}${location.pathname}`);
+    // Inside Telegram we share the mini-app's direct t.me link (rich card
+    // with the app), not the GitHub Pages URL.
+    const target = TG_APP_LINK || `${location.origin}${location.pathname}`;
+    const url = encodeURIComponent(target);
     const link = `https://t.me/share/url?url=${url}&text=${encodeURIComponent(text)}`;
     try {
       if (this.tg.openTelegramLink) {

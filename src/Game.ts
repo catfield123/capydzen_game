@@ -307,6 +307,12 @@ export class Game {
     const root = document.documentElement.style;
     root.setProperty('--lw', `${w}px`);
     root.setProperty('--lh', `${h}px`);
+    // In rotated TG view the native chrome strip covers one logical edge
+    // (physical top -> local right). Tell the UI via a CSS var; it pads the
+    // menu/overlays so nothing hides under the Telegram close button.
+    const tgInset = (window as unknown as { Telegram?: { WebApp?: { safeAreaInset?: { top?: number } } } }).Telegram?.WebApp?.safeAreaInset?.top ?? 0;
+    const chrome = this.virtualLandscape ? Math.max(56, Math.ceil(tgInset) || 56) : 0;
+    root.setProperty('--chrome-right', `${chrome}px`);
     this.renderer.setSize(w, h, false);
     this.rig.resize(w / h);
     // Phones: pull the camera in a bit so the capybara & enemies read bigger.
