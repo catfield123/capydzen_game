@@ -122,6 +122,7 @@ export class Game {
   private spawnTimer = 0;
   /** How many totems have risen during the current wave (stops refills). */
   private waveTowersSpawned = 0;
+  private audioInited = false;
   private fruitTimer = 0;
   private towerTimer = 0;
   private chaseSpawnTimer = 0;
@@ -196,24 +197,47 @@ export class Game {
     this.ui.showMenu();
     this.resize();
 
-    // First user gesture unlocks audio.
+    // User gestures unlock audio. Telegram/iOS webviews can suspend the
+    // context again (app switch, incoming call), so we keep re-resuming on
+    // every gesture instead of removing the listeners after the first one.
     const unlock = () => {
-      this.sfx.init();
+      if (!this.audioInited) {
+        this.audioInited = true;
+        this.sfx.init();
+        this.music.init(this.sfxNoiseBuffer());
+        this.music.setEnabled(this.save.settings.music);
+        this.music.setIntensity(0);
+      }
       this.sfx.resume();
-      this.music.init(this.sfxNoiseBuffer());
-      this.music.setEnabled(this.save.settings.music);
-      this.music.setIntensity(0);
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('keydown', unlock);
-      window.removeEventListener('touchstart', unlock);
+      this.music.resume();
+      // Best-effort landscape lock (works in fullscreen on Android Chrome;
+      // iOS ignores it — the rotate overlay covers that case).
+      try {
+        const so = screen.orientation as any;
+        if (so?.lock && !document.fullscreenElement) so.lock('landscape').catch(() => {});
+      } catch { /* unsupported */ }
     };
-    window.addEventListener('pointerdown', unlock);
-    window.addEventListener('keydown', unlock);
-    window.addEventListener('touchstart', unlock, { passive: true });
+    window.addEventListener('pointerdown', unlock, { capture: true });
+    window.addEventListener('keydown', unlock, { capture: true });
+    window.addEventListener('touchstart', unlock, { passive: true, capture: true });
 
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && this.state === 'playing') this.togglePause();
+      if (document.hidden) {
+        if (this.state === 'playing') this.togglePause();
+      } else {
+        // Coming back (e.g. from a Telegram chat) — the context is often suspended.
+        this.sfx.resume();
+        this.music.resume();
+      }
     });
+
+    // Landscape gate: pause while the phone is held portrait (overlay is up).
+    const portraitMQ = window.matchMedia?.('(orientation: portrait) and (pointer: coarse)');
+    const onPortrait = () => {
+      if (portraitMQ?.matches && this.state === 'playing') this.togglePause();
+    };
+    portraitMQ?.addEventListener?.('change', onPortrait);
+    onPortrait();
 
     // F = fullscreen toggle (anywhere except while typing — we have no inputs).
     window.addEventListener('keydown', (e) => {

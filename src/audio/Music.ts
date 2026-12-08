@@ -51,6 +51,11 @@ export class Music {
     if (this.master) this.master.gain.value = v ? 0.34 : 0;
   }
 
+  /** The music context is separate from SFX — it needs its own resume. */
+  resume(): void {
+    if (this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {});
+  }
+
   /** 0..1 — crossfades chill <-> chaos layers. */
   setIntensity(v: number): void {
     this.targetIntensity = Math.max(0, Math.min(1, v));

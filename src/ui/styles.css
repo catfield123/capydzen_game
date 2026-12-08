@@ -398,3 +398,29 @@ html, body {
   .upgrade-card .desc { font-size: 11px; }
   .go-stats { grid-template-columns: 1fr; }
 }
+
+/* ---------- landscape-only gate (touch devices) ---------- */
+#rotate-overlay {
+  display: none;
+  position: fixed; inset: 0; z-index: 100;
+  background: #16281a;
+  color: var(--text);
+  flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+  text-align: center;
+}
+#rotate-overlay .rotate-icon {
+  font-size: 64px;
+  animation: rotate-hint 1.6s ease-in-out infinite;
+}
+#rotate-overlay .rotate-text { font-size: 18px; font-weight: 700; line-height: 1.5; }
+#rotate-overlay .rotate-text span { font-size: 13px; color: var(--text-dim); font-weight: 500; }
+@keyframes rotate-hint {
+  0%, 20% { transform: rotate(0deg); }
+  55%, 80% { transform: rotate(90deg); }
+  100% { transform: rotate(90deg); }
+}
+/* Portrait + coarse pointer (phone/tablet) -> gate the game.
+   Desktop windows and Telegram landscape pass through untouched. */
+@media screen and (orientation: portrait) and (pointer: coarse) {
+  #rotate-overlay { display: flex; }
+}
