@@ -87,6 +87,10 @@ const ru: Dict = {
   'up_moveSpeed_desc': 'Скорость бега +10%',
   'up_dashCd_name': 'Скользкий побег',
   'up_dashCd_desc': 'Перезарядка рывка −20%',
+  'up_dashDamage_name': 'Таранный рывок',
+  'up_dashDamage_desc': 'Урон рывка +35%',
+  'up_dashRange_name': 'Длинный полёт',
+  'up_dashRange_desc': 'Дальность рывка +25%',
   'up_magnet_name': 'Фруктовый магнит',
   'up_magnet_desc': 'Радиус собирали +40%',
   'up_maxHp_name': 'Густая шерсть',
@@ -111,6 +115,10 @@ const ru: Dict = {
   'perk_harvest_desc': '+1 ценность фруктов',
   'perk_aura': 'Дзен крови',
   'perk_aura_desc': '+25% сила ауры',
+  'perk_dashDamage': 'Удар кометы',
+  'perk_dashDamage_desc': '+30% урона рывка навсегда',
+  'perk_dashRange': 'Прыжок через реку',
+  'perk_dashRange_desc': '+20% дальности рывка навсегда',
 };
 
 const en: Dict = {
@@ -198,6 +206,10 @@ const en: Dict = {
   'up_moveSpeed_desc': 'Run speed +10%',
   'up_dashCd_name': 'Slippery Escape',
   'up_dashCd_desc': 'Dash cooldown −20%',
+  'up_dashDamage_name': 'Ramming Dash',
+  'up_dashDamage_desc': 'Dash damage +35%',
+  'up_dashRange_name': 'Long Flight',
+  'up_dashRange_desc': 'Dash range +25%',
   'up_magnet_name': 'Fruit Magnet',
   'up_magnet_desc': 'Pickup radius +40%',
   'up_maxHp_name': 'Thick Fur',
@@ -222,6 +234,10 @@ const en: Dict = {
   'perk_harvest_desc': '+1 fruit value',
   'perk_aura': 'Zen Blood',
   'perk_aura_desc': '+25% aura power',
+  'perk_dashDamage': 'Comet Strike',
+  'perk_dashDamage_desc': '+30% dash damage forever',
+  'perk_dashRange': 'River Leap',
+  'perk_dashRange_desc': '+20% dash range forever',
 };
 
 const dicts: Record<Lang, Dict> = { ru, en };

@@ -113,6 +113,7 @@ export class Game {
   private stats: CapybaraStats = {
     maxHp: 100, speed: 9.5, dashCooldown: 2, dashDuration: 0.22, magnetRadius: 3.2,
     auraRadius: 4.2, auraDamage: 12, auraCooldown: 1.15, fruitValue: 1, contactInvuln: 0.6, regenRate: 0,
+    dashDamage: 30, dashRange: 1,
   };
   private regenAccum = 0;
 
@@ -183,6 +184,7 @@ export class Game {
       });
       // Dashing through a totem smashes it (once per dash, see dashTowerHits).
       this.dashTowerHits.clear();
+      this.dashHits.clear();
       void dir;
     });
     this.bus.on('capybara:hurt', (pos: THREE.Vector3) => {
@@ -205,7 +207,7 @@ export class Game {
       if (!this.audioInited) {
         this.audioInited = true;
         this.sfx.init();
-        this.music.init(this.sfxNoiseBuffer());
+        this.music.init(this.sfx.context, this.sfx.noiseBuffer);
         this.music.setEnabled(this.save.settings.music);
         this.music.setIntensity(0);
       }
@@ -231,6 +233,11 @@ export class Game {
         this.music.resume();
       }
     });
+
+    // Desktop webviews (Telegram Desktop) can keep the context suspended after
+    // focus changes; poke it on focus and every couple of seconds as a fallback.
+    window.addEventListener('focus', () => { this.sfx.resume(); this.music.resume(); });
+    window.setInterval(() => { this.sfx.resume(); this.music.resume(); }, 2000);
 
     // Landscape gate: pause while the phone is held portrait (overlay is up),
     // unless we're in virtual-landscape mode (Telegram), where portrait is normal.
@@ -260,21 +267,7 @@ export class Game {
     this.rafId = requestAnimationFrame(loop);
   }
 
-  private sfxNoiseBuffer(): AudioBuffer | null {
-    // Music needs its own noise buffer; cheap to generate.
-    try {
-      const AC = window.AudioContext ?? (window as any).webkitAudioContext;
-      const ctx: AudioContext = new AC();
-      const len = ctx.sampleRate;
-      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
-      ctx.close();
-      return buf;
-    } catch {
-      return null;
-    }
-  }
+
 
   /**
    * Telegram Mini Apps are portrait-locked on most clients. Instead of a
@@ -371,6 +364,7 @@ export class Game {
     const s: CapybaraStats = {
       maxHp: 100, speed: 9.5, dashCooldown: 2.0, dashDuration: 0.22, magnetRadius: 3.2,
       auraRadius: 4.2, auraDamage: 12, auraCooldown: 1.15, fruitValue: 1, contactInvuln: 0.6, regenRate: 0,
+      dashDamage: 30, dashRange: 1,
     };
     for (const perk of PERKS) {
       if (this.save.ownedPerks.includes(perk.id)) perk.apply(s as MutableStats);
@@ -742,6 +736,8 @@ export class Game {
 
   /** Towers touched by the current dash (so one dash smashes a totem once). */
   private dashTowerHits = new Set<Tower>();
+  /** Enemies rammed by the current dash (one hit per enemy per dash). */
+  private dashHits = new Set<Enemy>();
 
   /** Aura/dash damage applied to a chaos totem. */
   private damageTower(t: Tower, dmg: number): void {
@@ -1497,14 +1493,24 @@ export class Game {
 
       capy.update(dt, this.input.move, this.camTarget);
 
-      // Dashing through a totem smashes it for heavy damage (once per totem per dash).
+      // Dashing rams enemies and smashes totems (once per target per dash).
       if (capy.dashing) {
+        for (const e of this.enemies) {
+          if (!e.alive || this.dashHits.has(e)) continue;
+          const d = Math.hypot(e.pos.x - capy.pos.x, e.pos.z - capy.pos.z);
+          if (d < e.stats.radius + capy.radius + 0.3) {
+            this.dashHits.add(e);
+            this.damageEnemy(e, capy.stats.dashDamage, capy.dashDir);
+            this.time.hitStop(0.03);
+            this.rig.addTrauma(0.2);
+          }
+        }
         for (const t of [...this.towers]) {
           if (!t.alive || this.dashTowerHits.has(t)) continue;
           const d = Math.hypot(t.pos.x - capy.pos.x, t.pos.z - capy.pos.z);
           if (d < t.state.radius + capy.radius + 0.4) {
             this.dashTowerHits.add(t);
-            this.damageTower(t, capy.stats.auraDamage * 2.5);
+            this.damageTower(t, capy.stats.dashDamage);
             this.time.hitStop(0.03);
             this.rig.addTrauma(0.25);
           }

@@ -18,27 +18,28 @@ export class Music {
   private static SCALE = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 784.0];
   private static BASS = [65.41, 65.41, 49.0, 55.0]; // C C G A
 
-  init(sharedNoise: AudioBuffer | null): void {
+  /**
+   * Reuses the SFX AudioContext when possible: some webviews (Telegram
+   * Desktop) only allow one working context — creating a second one here
+   * used to fail silently and kill all music.
+   */
+  init(sharedCtx: AudioContext | null, sharedNoise: AudioBuffer | null): void {
     try {
-      const AC = window.AudioContext ?? (window as any).webkitAudioContext;
-      if (!this.ctx) {
-        this.ctx = new AC();
-        this.master = this.ctx.createGain();
-        this.master.gain.value = 0.34;
-        const comp = this.ctx.createDynamicsCompressor();
-        this.master.connect(comp);
-        comp.connect(this.ctx.destination);
-        // Shared echo for plucks — adds depth.
-        const delay = this.ctx.createDelay(0.6);
-        delay.delayTime.value = 0.28;
-        const fb = this.ctx.createGain();
-        fb.gain.value = 0.25;
-        const wet = this.ctx.createGain();
-        wet.gain.value = 0.3;
-        delay.connect(fb).connect(delay);
-        delay.connect(wet).connect(comp);
-        this.delaySend = delay;
-      }
+      if (this.ctx) { this.noiseBuf = sharedNoise; return; }
+      this.ctx = sharedCtx ?? new (window.AudioContext ?? (window as any).webkitAudioContext)();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.enabled ? 0.34 : 0;
+      this.master.connect(this.ctx.destination);
+      // Shared echo for plucks — adds depth.
+      const delay = this.ctx.createDelay(0.6);
+      delay.delayTime.value = 0.28;
+      const fb = this.ctx.createGain();
+      fb.gain.value = 0.25;
+      const wet = this.ctx.createGain();
+      wet.gain.value = 0.3;
+      delay.connect(fb).connect(delay);
+      delay.connect(wet).connect(this.ctx.destination);
+      this.delaySend = delay;
       this.noiseBuf = sharedNoise;
       this.nextBeatTime = this.ctx.currentTime + 0.1;
     } catch {

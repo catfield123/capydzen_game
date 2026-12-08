@@ -1,0 +1,30 @@
+import { firefox } from 'playwright';
+const b = await firefox.launch({ headless: true });
+const ctx = await b.newContext({ viewport: { width: 1280, height: 720 } });
+const p = await ctx.newPage();
+const errs = [];
+p.on('pageerror', e => errs.push(e.message));
+await p.route('**/*', r => { const u = r.request().url(); (u.startsWith('http://localhost')||u.startsWith('data:')) ? r.continue() : r.abort(); });
+await p.goto('http://localhost:4173/', { waitUntil: 'load' });
+await p.waitForTimeout(1200);
+await p.click('[data-act="play"]');
+await p.waitForTimeout(800);
+const res = await p.evaluate(() => {
+  const g = window.__game;
+  const before = { dmg: g.stats.dashDamage, range: g.stats.dashRange };
+  g.applyUpgrade('dashDamage'); g.applyUpgrade('dashRange'); g.applyUpgrade('dashRange');
+  return { before, after: { dmg: +g.stats.dashDamage.toFixed(1), range: +g.stats.dashRange.toFixed(2) } };
+});
+console.log('dash stats:', JSON.stringify(res));
+const dist = await p.evaluate(async () => {
+  const g = window.__game;
+  const c = g.capybara;
+  const x0 = c.pos.x, z0 = c.pos.z;
+  c.dashCdTimer = 0;
+  c.tryDash({ x: 1, z: 0 });
+  await new Promise(r => setTimeout(r, 450));
+  return +Math.hypot(c.pos.x - x0, c.pos.z - z0).toFixed(2);
+});
+console.log('dash distance (range x1.56):', dist, '(base ~6.5, expect ~10)');
+console.log('errors:', errs.length ? errs : 'none');
+await b.close();

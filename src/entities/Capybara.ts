@@ -15,6 +15,8 @@ export interface CapybaraStats {
   speed: number;
   dashCooldown: number;
   dashDuration: number;
+  dashDamage: number;
+  dashRange: number;
   magnetRadius: number;
   auraRadius: number;
   auraDamage: number;
@@ -29,6 +31,8 @@ export const BASE_STATS: CapybaraStats = {
   speed: 9.5,
   dashCooldown: 2.0,
   dashDuration: 0.22,
+  dashDamage: 30,
+  dashRange: 1,
   magnetRadius: 3.2,
   auraRadius: 4.2,
   auraDamage: 12,
@@ -129,7 +133,7 @@ export class Capybara {
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
 
     // ----- movement -----
-    const targetSpeed = s.speed * (this.dashing ? 3.1 : 1);
+    const targetSpeed = s.speed * (this.dashing ? 3.1 * s.dashRange : 1);
     let ax: number, az: number;
     if (this.dashing) {
       ax = this.dashDir.x * targetSpeed;

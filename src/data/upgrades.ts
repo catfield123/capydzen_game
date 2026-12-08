@@ -11,6 +11,8 @@ export interface MutableStats {
   speed: number;
   dashCooldown: number;
   dashDuration: number;
+  dashDamage: number;
+  dashRange: number;
   magnetRadius: number;
   auraRadius: number;
   auraDamage: number;
@@ -26,6 +28,8 @@ export const UPGRADES: UpgradeDef[] = [
   { id: 'auraSpeed', icon: '⚡', apply: (s) => { s.auraCooldown *= 0.85; } },
   { id: 'moveSpeed', icon: '🐾', apply: (s) => { s.speed *= 1.1; } },
   { id: 'dashCd', icon: '💨', apply: (s) => { s.dashCooldown *= 0.8; } },
+  { id: 'dashDamage', icon: '💥', apply: (s) => { s.dashDamage *= 1.35; } },
+  { id: 'dashRange', icon: '🚀', apply: (s) => { s.dashRange *= 1.25; } },
   { id: 'magnet', icon: '🧲', apply: (s) => { s.magnetRadius *= 1.4; } },
   { id: 'maxHp', icon: '🛡️', apply: (s) => { s.maxHp += 25; } },
   { id: 'fruitValue', icon: '🍊', apply: (s) => { s.fruitValue += 1; } },
@@ -50,6 +54,8 @@ export const PERKS: PerkDef[] = [
   { id: 'perk_hp', icon: '🛡️', price: 200, apply: (s) => { s.maxHp += 25; } },
   { id: 'perk_harvest', icon: '🍉', price: 300, apply: (s) => { s.fruitValue += 1; } },
   { id: 'perk_aura', icon: '🌀', price: 250, apply: (s) => { s.auraDamage *= 1.25; } },
+  { id: 'perk_dashDamage', icon: '💥', price: 200, apply: (s) => { s.dashDamage *= 1.3; } },
+  { id: 'perk_dashRange', icon: '🚀', price: 200, apply: (s) => { s.dashRange *= 1.2; } },
 ];
 
 /** Skins (cosmetic, bought with oranges). */

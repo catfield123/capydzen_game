@@ -35,6 +35,10 @@ export class Sfx {
     if (this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {});
   }
 
+  /** Shared context handle so Music can reuse the (working) SFX context. */
+  get context(): AudioContext | null { return this.ctx; }
+  get noiseBuffer(): AudioBuffer | null { return this.noiseBuf; }
+
   setEnabled(v: boolean): void {
     this.enabled = v;
     if (this.master) this.master.gain.value = v ? 0.5 : 0;

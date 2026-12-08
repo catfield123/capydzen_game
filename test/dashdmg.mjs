@@ -1,0 +1,26 @@
+import { firefox } from 'playwright';
+const b = await firefox.launch({ headless: true });
+const ctx = await b.newContext({ viewport: { width: 1280, height: 720 } });
+const p = await ctx.newPage();
+const errs = [];
+p.on('pageerror', e => errs.push(e.message));
+await p.route('**/*', r => { const u = r.request().url(); (u.startsWith('http://localhost')||u.startsWith('data:')) ? r.continue() : r.abort(); });
+await p.goto('http://localhost:4173/', { waitUntil: 'load' });
+await p.waitForTimeout(1200);
+await p.click('[data-act="play"]');
+await p.waitForTimeout(800);
+const res = await p.evaluate(async () => {
+  const g = window.__game;
+  const c = g.capybara;
+  g.spawnEnemy('goose', { x: c.pos.x + 3, z: c.pos.z });
+  const e = g.enemies[g.enemies.length - 1];
+  e.hp = 100000;
+  const hp0 = e.hp;
+  c.dashCdTimer = 0;
+  c.tryDash({ x: 1, z: 0 });
+  await new Promise(r => setTimeout(r, 400));
+  return { dealt: hp0 - e.hp, dashDamage: c.stats.dashDamage };
+});
+console.log('dash damage to enemy:', JSON.stringify(res), '(expect 30)');
+console.log('errors:', errs.length ? errs : 'none');
+await b.close();
