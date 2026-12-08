@@ -66,9 +66,12 @@ html, body {
 #joystick-layer { position: absolute; inset: 0; z-index: 8; pointer-events: none; }
 #joystick-base {
   position: absolute; width: 120px; height: 120px; border-radius: 50%;
+  /* Fixed gamepad position — no floating spawn, so it can never appear
+     away from the finger. Vector is computed from the touch delta only. */
+  left: calc(15% + var(--safe-left));
+  bottom: calc(16% + var(--safe-bottom));
   background: rgba(255,255,255,0.08);
   border: 2px solid rgba(255,255,255,0.18);
-  transform: translate(-50%, -50%);
   pointer-events: none;
 }
 #joystick-knob {
@@ -440,3 +443,23 @@ body.rotated #rotate-overlay { display: none !important; }
 @media screen and (orientation: portrait) and (pointer: coarse) {
   #rotate-overlay { display: flex; }
 }
+
+/* ---------- hint cards ---------- */
+.hint-card {
+  position: absolute; left: 50%; bottom: calc(18px + var(--safe-bottom));
+  transform: translateX(-50%);
+  z-index: 12;
+  max-width: min(560px, 88%);
+  background: var(--bg-panel-light);
+  border: 1px solid rgba(255, 179, 71, 0.35);
+  border-radius: 14px;
+  padding: 10px 16px;
+  pointer-events: none;
+  text-align: center;
+  animation: hint-in 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.3);
+}
+.hint-title { font-weight: 800; font-size: 15px; color: var(--accent); }
+.hint-title.big { font-size: 20px; }
+.hint-desc { font-size: 13px; color: var(--text-dim); margin-top: 4px; line-height: 1.45; }
+.hint-modal { text-align: center; max-width: 420px; }
+@keyframes hint-in { from { opacity: 0; transform: translateX(-50%) translateY(20px); } }

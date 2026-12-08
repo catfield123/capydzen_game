@@ -10,6 +10,7 @@ function merge(base: SaveData, patch: Partial<SaveData> | null): SaveData {
     settings: { ...base.settings, ...(patch.settings ?? {}) },
     ownedSkins: Array.isArray(patch.ownedSkins) ? patch.ownedSkins : base.ownedSkins,
     ownedPerks: Array.isArray(patch.ownedPerks) ? patch.ownedPerks : base.ownedPerks,
+    seenHints: Array.isArray(patch.seenHints) ? patch.seenHints : base.seenHints,
   };
 }
 

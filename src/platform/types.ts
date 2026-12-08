@@ -17,6 +17,7 @@ export interface SaveData {
   ownedSkins: string[];
   equippedSkin: string;
   ownedPerks: string[];
+  seenHints: string[];
   settings: SaveSettings;
 }
 
@@ -28,6 +29,7 @@ export const DEFAULT_SAVE: SaveData = {
   oranges: 0,
   runs: 0,
   ownedSkins: ['classic'],
+  seenHints: [],
   equippedSkin: 'classic',
   ownedPerks: [],
   settings: { lang: 'ru', sfx: true, music: true, haptics: true },

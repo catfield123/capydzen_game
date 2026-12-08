@@ -56,6 +56,7 @@ export class Input {
   private enableTouchUI(): void {
     this.touchActive = true;
     this.dashBtn.classList.remove('hidden');
+    this.joystickBase.classList.remove('hidden');
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -90,12 +91,12 @@ export class Input {
 
     if (e.pointerType === 'touch') {
       if (this.joyId !== null) return; // only one joystick
+      // Fixed gamepad-style stick: vector comes from the touch DELTA only,
+      // so viewport-size math can never offset or skew it.
       const p = this.mapPointer(e);
       this.joyId = e.pointerId;
       this.joyBase = { x: p.x, y: p.y };
       this.joystickBase.classList.remove('hidden');
-      this.joystickBase.style.left = `${p.x}px`;
-      this.joystickBase.style.top = `${p.y}px`;
       this.updateKnob(0, 0);
       e.preventDefault();
     } else if (e.pointerType === 'mouse' && e.button === 0) {
@@ -108,7 +109,7 @@ export class Input {
     if (e.pointerId !== this.joyId) return;
     const p = this.mapPointer(e);
     const dx = p.x - this.joyBase.x;
-    const dy = p.y - this.joyBase.y;
+    const dy = p.y - this.joyBase.y; // delta: any constant offset cancels out
     const max = 56;
     const len = Math.hypot(dx, dy);
     const clamped = Math.min(len, max);

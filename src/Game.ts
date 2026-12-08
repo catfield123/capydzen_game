@@ -120,6 +120,7 @@ export class Game {
   // spawner
   private waveBudget = 0;
   private waveSpawned = 0;
+  private tutorialHold = false;
   private spawnTimer = 0;
   /** How many totems have risen during the current wave (stops refills). */
   private waveTowersSpawned = 0;
@@ -418,6 +419,16 @@ export class Game {
     this.phaseTimer = 7;
     this.ui.showHud();
     this.sfx.uiClick();
+
+    // First run: blocking tutorial cards for the core mechanics.
+    const introIds = ['intro_aura', 'intro_dash', 'intro_pond'];
+    const missing = introIds.filter((id) => !this.save.seenHints.includes(id));
+    if (missing.length) {
+      for (const id of missing) this.save.seenHints.push(id);
+      void this.persist();
+      this.tutorialHold = true;
+      this.ui.showTutorial(missing, () => { this.tutorialHold = false; });
+    }
     this.music.setIntensity(0.12);
     this.save.runs++;
     void this.persist();
@@ -637,6 +648,23 @@ export class Game {
     this.particles.burst(new THREE.Vector3(x, 0.5, z), {
       count: Math.round(8 * this.particleScale), color: 0x8899aa, speed: 3, up: 1, size: 0.45, life: 0.4, gravity: -2,
     });
+    if (!mini) this.maybeEnemyHint(type);
+  }
+
+  /** One-time lore/mechanics card when a species first appears. */
+  private maybeEnemyHint(type: EnemyType): void {
+    const id = `enemy_${type}`;
+    if (this.save.seenHints.includes(id)) return;
+    this.save.seenHints.push(id);
+    void this.persist();
+    this.ui.showHintCard(id);
+  }
+
+  /** Settings: wipe seen hints so they show again next run. */
+  resetHints(): void {
+    this.save.seenHints = [];
+    void this.persist();
+    this.toast(t('hints_reset'));
   }
 
   /**
@@ -1503,6 +1531,8 @@ export class Game {
 
     // Pause key.
     if (this.input.consumePause()) { this.togglePause(); return; }
+    // Tutorial cards up — freeze the world behind them.
+    if (this.tutorialHold) return;
 
     if (!this.dying) {
       this.runTime += dt;

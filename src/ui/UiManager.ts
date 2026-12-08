@@ -299,6 +299,47 @@ export class UiManager {
     });
   }
 
+  // ================= hint cards =================
+
+  /** Non-blocking lore/mechanics card; auto-dismisses after 8s. */
+  showHintCard(id: string): void {
+    this.hintEl?.remove();
+    if (this.hintTimer) clearTimeout(this.hintTimer);
+    const el = document.createElement('div');
+    el.className = 'hint-card';
+    el.innerHTML = `
+      <div class="hint-title">${t(`hint_${id}_title`)}</div>
+      <div class="hint-desc">${t(`hint_${id}_desc`)}</div>
+    `;
+    this.uiRoot.appendChild(el);
+    this.hintEl = el;
+    this.hintTimer = setTimeout(() => { el.remove(); this.hintEl = null; }, 8000);
+  }
+
+  /** Blocking one-at-a-time tutorial (first run only). */
+  showTutorial(ids: string[], onDone: () => void): void {
+    let i = 0;
+    const render = (): void => {
+      const id = ids[i];
+      const last = i === ids.length - 1;
+      const el = this.makeOverlay(`
+        <div class="panel modal hint-modal">
+          <div class="hint-title big">${t(`hint_${id}_title`)}</div>
+          <div class="hint-desc">${t(`hint_${id}_desc`)}</div>
+          <div class="btn-row"><button class="btn" data-act="next" data-k="${last ? 'hint_go' : 'hint_next'}"></button></div>
+        </div>
+      `);
+      el.querySelector('[data-act="next"]')?.addEventListener('click', () => {
+        this.game.uiClick();
+        i++;
+        if (i < ids.length) render();
+        else { this.clearOverlay(); onDone(); }
+      });
+      this.refreshTexts(el);
+    };
+    render();
+  }
+
   showSettings(): void {
     const s = this.game.save.settings;
     const el = this.makeOverlay(`
@@ -313,9 +354,17 @@ export class UiManager {
             <button class="lang-btn ${getLang() === 'en' ? 'active' : ''}" data-lang="en">EN</button>
           </span>
         </div>
-        <div class="btn-row"><button class="btn" data-act="close" data-k="close"></button></div>
+        <div class="btn-row">
+          <button class="btn secondary" data-act="reset_hints" data-k="set_reset_hints"></button>
+          <button class="btn" data-act="close" data-k="close"></button>
+        </div>
       </div>
     `);
+    el.querySelector('[data-act="reset_hints"]')?.addEventListener('click', () => {
+      this.game.resetHints();
+      this.clearOverlay();
+      this.showSettings();
+    });
     el.querySelectorAll<HTMLButtonElement>('.toggle').forEach((b) => {
       b.addEventListener('click', () => {
         const key = b.dataset.t as 'sfx' | 'music' | 'haptics';
