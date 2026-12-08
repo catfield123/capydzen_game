@@ -152,7 +152,7 @@ html, body {
   position: absolute; top: calc(10px + var(--safe-top)); left: calc(12px + var(--safe-left)); right: calc(12px + var(--safe-right));
   display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
 }
-.hud-left { display: flex; flex-direction: column; gap: 6px; min-width: 180px; max-width: 42vw; }
+.hud-left { display: flex; flex-direction: column; gap: 6px; min-width: 180px; max-width: 42%; }
 .hud-center { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .hud-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 
@@ -251,7 +251,7 @@ html, body {
 .wave-banner {
   position: absolute; top: 26%; left: 50%;
   transform: translate(-50%, -50%) scale(0.6);
-  font-size: clamp(26px, 6vw, 52px); font-weight: 900; letter-spacing: 2px;
+  font-size: clamp(26px, calc(0.06 * var(--lw, 100vw)), 52px); font-weight: 900; letter-spacing: 2px;
   text-align: center; text-shadow: 0 4px 0 rgba(0,0,0,0.4), 0 0 30px rgba(255,120,60,0.5);
   opacity: 0; pointer-events: none; z-index: 12;
   color: #ffd76e; white-space: nowrap;
@@ -270,6 +270,7 @@ html, body {
 .screen-overlay {
   position: absolute; inset: 0; z-index: 20;
   display: flex; align-items: center; justify-content: center;
+  justify-content: safe center; /* don't clip the top when content overflows */
   background: rgba(8, 14, 9, 0.55);
   backdrop-filter: blur(3px);
   animation: overlay-in 0.25s ease-out;
@@ -281,19 +282,23 @@ html, body {
 /* ---------- Menu ---------- */
 .menu-screen {
   position: absolute; inset: 0; z-index: 20;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  justify-content: safe center;
+  gap: 16px;
   padding: calc(16px + var(--safe-top)) 16px calc(16px + var(--safe-bottom));
+  overflow-y: auto; /* landscape logical height is short — must scroll */
+  overscroll-behavior: contain;
   text-align: center;
 }
 .game-title {
-  font-size: clamp(40px, 9vw, 84px); font-weight: 900; letter-spacing: 3px; line-height: 0.95;
+  font-size: clamp(40px, calc(0.09 * var(--lw, 100vw)), 84px); font-weight: 900; letter-spacing: 3px; line-height: 0.95;
   background: linear-gradient(180deg, #fff3d6, var(--accent) 60%, #e07b2a);
   -webkit-background-clip: text; background-clip: text; color: transparent;
   filter: drop-shadow(0 4px 0 rgba(90, 45, 10, 0.55)) drop-shadow(0 10px 24px rgba(0,0,0,0.45));
   animation: title-float 3.2s ease-in-out infinite alternate;
 }
 @keyframes title-float { from { transform: translateY(0) rotate(-1deg); } to { transform: translateY(-8px) rotate(1deg); } }
-.game-subtitle { font-size: clamp(14px, 2.6vw, 19px); color: var(--text-dim); font-weight: 600; max-width: 560px; text-shadow: 0 1px 4px rgba(0,0,0,0.6); }
+.game-subtitle { font-size: clamp(14px, calc(0.026 * var(--lw, 100vw)), 19px); color: var(--text-dim); font-weight: 600; max-width: 560px; text-shadow: 0 1px 4px rgba(0,0,0,0.6); }
 .menu-buttons { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; align-items: center; }
 .menu-buttons .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
 .menu-best { font-size: 14px; color: var(--text-dim); font-weight: 700; }
@@ -316,7 +321,9 @@ html, body {
 .lang-btn.active { background: var(--accent); color: #26200f; border-color: var(--accent); }
 
 /* ---------- Modal panels (settings / skins / upgrades / gameover) ---------- */
-.modal { max-width: 560px; width: 100%; animation: modal-in 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.3); max-height: calc(100dvh - 40px); overflow-y: auto; }
+/* 100% of the overlay (which fills #app) — dvh/vh ignore the CSS rotation
+   and would let the modal overflow the rotated viewport. */
+.modal { max-width: 560px; width: 100%; animation: modal-in 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.3); max-height: calc(100% - 40px); overflow-y: auto; }
 @keyframes modal-in { from { transform: translateY(40px) scale(0.92); opacity: 0; } }
 .modal h2 { font-size: 24px; margin-bottom: 16px; text-align: center; letter-spacing: 1px; }
 .modal .btn-row { display: flex; gap: 10px; justify-content: center; margin-top: 18px; flex-wrap: wrap; }
@@ -403,16 +410,10 @@ html, body {
 /* ---------- virtual landscape (Telegram portrait lock) ----------
    The whole #app is rendered landscape and rotated 90° clockwise into the
    portrait viewport. Input coordinates are mapped back in Input.ts. */
-body.rotated #app {
-  inset: auto;
-  left: 0; top: 0;
-  width: 100vh;
-  height: 100vw;
-  transform-origin: 0 0;
-  /* Counter-clockwise: user holds the phone top-edge-to-the-right, so the
-     Telegram close button lands on their RIGHT and the left thumb owns the stick. */
-  transform: translate(0, 100vh) rotate(-90deg);
-}
+/* Geometry (width/height/transform) is set in JS (Game.resize) in exact px
+   from window.innerWidth/Height — vh/vw units desync from the layout viewport
+   on real webviews and shift the joystick. CCW: user holds the phone
+   top-edge-to-the-right, so the Telegram close button lands on their RIGHT. */
 body.rotated #rotate-overlay { display: none !important; }
 
 #rotate-overlay {

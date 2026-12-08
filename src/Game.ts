@@ -289,11 +289,38 @@ export class Game {
     // Logical (landscape) size when the app is CSS-rotated.
     const w = this.virtualLandscape ? window.innerHeight : window.innerWidth;
     const h = this.virtualLandscape ? window.innerWidth : window.innerHeight;
+    this.applyRotGeometry();
+    // CSS vars so font clamps track the LOGICAL width, not the viewport's.
+    const root = document.documentElement.style;
+    root.setProperty('--lw', `${w}px`);
+    root.setProperty('--lh', `${h}px`);
     this.renderer.setSize(w, h, false);
     this.rig.resize(w / h);
     // Phones: pull the camera in a bit so the capybara & enemies read bigger.
     const isPhone = h < 560 || Math.min(w, h) < 480;
     this.rig.setZoom(isPhone ? 0.78 : 1);
+  }
+
+  /**
+   * Exact-px rotation geometry. Done in JS (not vh/vw CSS) so the transform
+   * and Input.mapPointer share one source of truth — vh units desync from
+   * the layout viewport on real webviews and shift the joystick.
+   */
+  private applyRotGeometry(): void {
+    const app = document.getElementById('app');
+    if (!app) return;
+    if (this.virtualLandscape) {
+      const W = window.innerWidth, H = window.innerHeight;
+      app.style.width = `${H}px`;
+      app.style.height = `${W}px`;
+      app.style.transformOrigin = '0 0';
+      app.style.transform = `translate(0px, ${H}px) rotate(-90deg)`;
+    } else {
+      app.style.width = '';
+      app.style.height = '';
+      app.style.transform = '';
+      app.style.transformOrigin = '';
+    }
   }
 
   // ================= menu =================
