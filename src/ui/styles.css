@@ -98,7 +98,9 @@ html, body {
 
 /* ---------- UI root & generic ---------- */
 #ui-root { position: absolute; inset: 0; z-index: 10; pointer-events: none; }
-#ui-root > * { pointer-events: auto; }
+/* NOTE: exclude .hud — it is a fullscreen layer that must stay click-through,
+   otherwise it eats every touch (joystick & dash button stop working). */
+#ui-root > *:not(.hud) { pointer-events: auto; }
 
 .panel {
   background: var(--bg-panel);
@@ -207,6 +209,7 @@ html, body {
 .hud-pause-btn {
   position: absolute; top: calc(10px + var(--safe-top)); right: calc(12px + var(--safe-right));
   z-index: 11;
+  pointer-events: auto; /* .hud > * sets none; the pause button must stay tappable */
   width: 44px; height: 44px; border-radius: 12px;
   background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.2);
   color: var(--text); font-size: 18px; cursor: pointer;
