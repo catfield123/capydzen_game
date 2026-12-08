@@ -56,7 +56,6 @@ export class Input {
   private enableTouchUI(): void {
     this.touchActive = true;
     this.dashBtn.classList.remove('hidden');
-    this.joystickBase.classList.remove('hidden');
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -76,11 +75,47 @@ export class Input {
 
   /** True when #app is CSS-rotated 90° (Telegram portrait virtual landscape). */
   rotated = false;
+  /** Extra quarter-turns applied to the stick vector (settings dial, 0..3). */
+  stickRot = 0;
 
-  /** Screen coords -> #app local coords (inverse of the 90° CCW rotation). */
+  private invMatrix: DOMMatrix | null = null;
+  private invMatrixTime = 0;
+
+  /** Refresh the inverse of the ACTUAL CSS transform applied to #app.
+   *  Self-calibrating: whatever rotation the device really applies, the
+   *  touch->local mapping follows it (no hardcoded axis-swap guessing). */
+  private refreshInvMatrix(): void {
+    const now = performance.now();
+    if (this.invMatrix && now - this.invMatrixTime < 500) return;
+    this.invMatrixTime = now;
+    const el = document.getElementById('app');
+    if (!el || typeof DOMMatrix === 'undefined') return;
+    const t = getComputedStyle(el).transform;
+    try {
+      const m = new DOMMatrix(t && t !== 'none' ? t : undefined);
+      this.invMatrix = m.inverse();
+    } catch { this.invMatrix = null; }
+  }
+
+  /** Screen coords -> #app local coords under the transform actually applied. */
   private mapPointer(e: PointerEvent): { x: number; y: number } {
+    this.refreshInvMatrix();
+    if (this.invMatrix) {
+      const p = this.invMatrix.transformPoint(new DOMPoint(e.clientX, e.clientY));
+      return { x: p.x, y: p.y };
+    }
     if (!this.rotated) return { x: e.clientX, y: e.clientY };
     return { x: window.innerHeight - e.clientY, y: e.clientX };
+  }
+
+  /** Rotate a vector by stickRot quarter turns (dial escape hatch). */
+  private applyStickRot(x: number, y: number): [number, number] {
+    switch (this.stickRot % 4) {
+      case 1: return [-y, x];
+      case 2: return [-x, -y];
+      case 3: return [y, -x];
+      default: return [x, y];
+    }
   }
 
   private onPointerDown = (e: PointerEvent): void => {
@@ -96,7 +131,10 @@ export class Input {
       const p = this.mapPointer(e);
       this.joyId = e.pointerId;
       this.joyBase = { x: p.x, y: p.y };
+      // Floating stick: base appears exactly under the finger.
       this.joystickBase.classList.remove('hidden');
+      this.joystickBase.style.left = `${p.x}px`;
+      this.joystickBase.style.top = `${p.y}px`;
       this.updateKnob(0, 0);
       e.preventDefault();
     } else if (e.pointerType === 'mouse' && e.button === 0) {
@@ -119,7 +157,7 @@ export class Input {
     const dead = 8;
     if (len > dead) {
       const scale = (clamped - dead) / (max - dead);
-      const ux = dx / len, uy = dy / len;
+      const [ux, uy] = this.applyStickRot(dx / len, dy / len);
       this.touchVec.set(ux * scale, uy * scale);
     } else {
       this.touchVec.set(0, 0);

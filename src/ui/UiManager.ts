@@ -54,6 +54,7 @@ export class UiManager {
   private scoreLabel!: HTMLElement;
   private comboLabel!: HTMLElement;
   private orangeLabel!: HTMLElement;
+  /** HUD hint line (bottom tip), fades after a while. */
   private hintEl: HTMLElement | null = null;
   private hintTimer: ReturnType<typeof setTimeout> | null = null;
   private lastScore = 0;
@@ -301,19 +302,22 @@ export class UiManager {
 
   // ================= hint cards =================
 
-  /** Non-blocking lore/mechanics card; auto-dismisses after 8s. */
-  showHintCard(id: string): void {
-    this.hintEl?.remove();
-    if (this.hintTimer) clearTimeout(this.hintTimer);
-    const el = document.createElement('div');
-    el.className = 'hint-card';
-    el.innerHTML = `
-      <div class="hint-title">${t(`hint_${id}_title`)}</div>
-      <div class="hint-desc">${t(`hint_${id}_desc`)}</div>
-    `;
-    this.uiRoot.appendChild(el);
-    this.hintEl = el;
-    this.hintTimer = setTimeout(() => { el.remove(); this.hintEl = null; }, 8000);
+  /** Blocking lore/mechanics card with an explicit «ОК»; caller decides
+   *  what happens next (queued cards show one after another). */
+  showBlockingHint(id: string, onOk: () => void): void {
+    const el = this.makeOverlay(`
+      <div class="panel modal hint-modal">
+        <div class="hint-title big">${t(`hint_${id}_title`)}</div>
+        <div class="hint-desc">${t(`hint_${id}_desc`)}</div>
+        <div class="btn-row"><button class="btn" data-act="hintok" data-k="hint_ok"></button></div>
+      </div>
+    `);
+    el.querySelector('[data-act="hintok"]')?.addEventListener('click', () => {
+      this.game.uiClick();
+      this.clearOverlay();
+      onOk();
+    });
+    this.refreshTexts(el);
   }
 
   /** Blocking one-at-a-time tutorial (first run only). */
@@ -355,11 +359,24 @@ export class UiManager {
           </span>
         </div>
         <div class="btn-row">
+          <button class="btn secondary" data-act="stickrot" id="stickrot-btn"></button>
+        </div>
+        <div class="btn-row">
           <button class="btn secondary" data-act="reset_hints" data-k="set_reset_hints"></button>
           <button class="btn" data-act="close" data-k="close"></button>
         </div>
       </div>
     `);
+    const rotBtn = el.querySelector<HTMLButtonElement>('[data-act="stickrot"]')!;
+    const rotLabel = (): void => {
+      rotBtn.textContent = `${t('set_stickrot')}: ${((this.game.save.settings.stickRot ?? 0) * 90)}°`;
+    };
+    rotLabel();
+    rotBtn.addEventListener('click', () => {
+      this.game.cycleStickRot();
+      this.game.uiClick();
+      rotLabel();
+    });
     el.querySelector('[data-act="reset_hints"]')?.addEventListener('click', () => {
       this.game.resetHints();
       this.clearOverlay();

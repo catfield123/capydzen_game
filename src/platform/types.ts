@@ -5,6 +5,8 @@ export interface SaveSettings {
   sfx: boolean;
   music: boolean;
   haptics: boolean;
+  /** Extra quarter-turns for the virtual stick (escape hatch dial, 0..3). */
+  stickRot?: number;
 }
 
 export interface SaveData {

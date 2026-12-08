@@ -18,14 +18,13 @@ for (let i = 0; i < 3; i++) {
   await p.waitForTimeout(250);
 }
 console.log('after cards, overlay gone:', await p.evaluate(() => !document.querySelector('.hint-modal')), 'hold:', await p.evaluate(() => window.__game.tutorialHold));
-// 2) fixed stick: base visible & rect unchanged across touches
-const r1 = await p.evaluate(() => { const r = document.getElementById('joystick-base').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y)]; });
+// 2) floating stick: base appears under the finger
 await p.evaluate(() => {
   const el = document.elementFromPoint(300, 300);
   el.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 3, pointerType: 'touch', clientX: 300, clientY: 300, bubbles: true, cancelable: true, isPrimary: true }));
 });
-const r2 = await p.evaluate(() => { const r = document.getElementById('joystick-base').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y)]; });
-console.log('stick fixed:', JSON.stringify(r1), JSON.stringify(r2), 'same:', r1[0] === r2[0] && r1[1] === r2[1]);
+const r2 = await p.evaluate(() => { const r = document.getElementById('joystick-base').getBoundingClientRect(); return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; });
+console.log('stick at touch (300,300):', JSON.stringify(r2), 'near:', Math.abs(r2[0] - 300) < 70 && Math.abs(r2[1] - 300) < 70);
 // 3) direction: drag finger UP on screen -> move.x > 0 (screen up in CCW view)
 await p.evaluate(() => {
   const el = document.elementFromPoint(300, 300);
@@ -35,10 +34,18 @@ await p.evaluate(() => {
 await p.waitForTimeout(300);
 console.log('drag up -> move:', await p.evaluate(() => ({ x: +window.__game.input.move.x.toFixed(2), y: +window.__game.input.move.y.toFixed(2) })));
 await p.evaluate(() => window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 3, pointerType: 'touch', bubbles: true })));
-// 4) enemy hint card
+// 4) enemy hint = blocking card with OK + freeze
 await p.evaluate(() => window.__game.spawnEnemy('goose'));
 await p.waitForTimeout(300);
-console.log('enemy hint shown:', await p.evaluate(() => !!document.querySelector('.hint-card')));
+console.log('enemy hint blocking:', await p.evaluate(() => !!document.querySelector('.hint-modal') && window.__game.hintHold));
+// queue second type -> shows after OK
+await p.evaluate(() => window.__game.hintQueue.push('enemy_wasp'));
+await p.evaluate(() => document.querySelector('[data-act="hintok"]')?.click());
+await p.waitForTimeout(200);
+console.log('queued next shown:', await p.evaluate(() => document.querySelector('.hint-modal')?.textContent.includes('Оса') ?? false));
+await p.evaluate(() => document.querySelector('[data-act="hintok"]')?.click());
+await p.waitForTimeout(200);
+console.log('unfrozen after OKs:', await p.evaluate(() => window.__game.hintHold === false));
 // 5) reload -> no tutorial
 await p.reload({ waitUntil: 'load' });
 await p.waitForTimeout(1200);

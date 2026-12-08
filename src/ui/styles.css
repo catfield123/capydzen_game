@@ -66,10 +66,10 @@ html, body {
 #joystick-layer { position: absolute; inset: 0; z-index: 8; pointer-events: none; }
 #joystick-base {
   position: absolute; width: 120px; height: 120px; border-radius: 50%;
-  /* Fixed gamepad position — no floating spawn, so it can never appear
-     away from the finger. Vector is computed from the touch delta only. */
-  left: calc(15% + var(--safe-left));
-  bottom: calc(16% + var(--safe-bottom));
+  /* Floating: left/top are set inline at the touch point (in #app-local
+     coords, via the inverse of the actually-applied CSS transform);
+     the -50% shift centers the base exactly under the finger. */
+  transform: translate(-50%, -50%);
   background: rgba(255,255,255,0.08);
   border: 2px solid rgba(255,255,255,0.18);
   pointer-events: none;

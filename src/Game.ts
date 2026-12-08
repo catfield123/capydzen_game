@@ -129,6 +129,8 @@ export class Game {
   private waveBudget = 0;
   private waveSpawned = 0;
   private tutorialHold = false;
+  private hintHold = false;
+  private hintQueue: string[] = [];
   private spawnTimer = 0;
   /** How many totems have risen during the current wave (stops refills). */
   private waveTowersSpawned = 0;
@@ -174,6 +176,7 @@ export class Game {
     setLang(this.save.settings.lang || this.platform.detectLang());
 
     this.input = new Input();
+    this.bootStickRot();
     this.particles = new ParticleSystem(this.scene);
     this.floatText = new FloatTextSystem();
     this.screenFx = new ScreenFx();
@@ -687,16 +690,36 @@ export class Game {
     if (!mini) this.maybeEnemyHint(type);
   }
 
-  /** One-time lore/mechanics card when a species first appears. */
+  /** One-time lore/mechanics card when a species first appears.
+   *  Blocking + queued: several species in one wave are explained one by
+   *  one, each with an explicit «ОК», and the world stays frozen until then. */
   private maybeEnemyHint(type: EnemyType): void {
     const id = `enemy_${type}`;
     if (this.save.seenHints.includes(id)) return;
     this.save.seenHints.push(id);
     void this.persist();
-    this.ui.showHintCard(id);
+    this.hintQueue.push(id);
+    if (!this.hintHold) this.pumpHints();
+  }
+
+  private pumpHints(): void {
+    const id = this.hintQueue.shift();
+    if (!id) { this.hintHold = false; return; }
+    this.hintHold = true;
+    this.ui.showBlockingHint(id, () => this.pumpHints());
+  }
+
+  /** Settings dial: rotate the virtual stick by quarter turns. */
+  cycleStickRot(): void {
+    const cur = ((this.save.settings.stickRot ?? 0) + 1) % 4;
+    this.save.settings.stickRot = cur;
+    this.input.stickRot = cur;
+    void this.persist();
   }
 
   /** Settings: wipe seen hints so they show again next run. */
+  private bootStickRot(): void { this.input.stickRot = this.save.settings.stickRot ?? 0; }
+
   resetHints(): void {
     this.save.seenHints = [];
     void this.persist();
@@ -1571,10 +1594,12 @@ export class Game {
     const capy = this.capybara;
     if (!capy) return;
 
+    // Hint/tutorial cards up — freeze the world behind them (before pause,
+    // so the forced card can't be dismissed by pausing over it).
+    if (this.tutorialHold || this.hintHold) return;
+
     // Pause key.
     if (this.input.consumePause()) { this.togglePause(); return; }
-    // Tutorial cards up — freeze the world behind them.
-    if (this.tutorialHold) return;
 
     if (!this.dying) {
       this.runTime += dt;
