@@ -409,7 +409,9 @@ body.rotated #app {
   width: 100vh;
   height: 100vw;
   transform-origin: 0 0;
-  transform: translate(100vw, 0) rotate(90deg);
+  /* Counter-clockwise: user holds the phone top-edge-to-the-right, so the
+     Telegram close button lands on their RIGHT and the left thumb owns the stick. */
+  transform: translate(0, 100vh) rotate(-90deg);
 }
 body.rotated #rotate-overlay { display: none !important; }
 

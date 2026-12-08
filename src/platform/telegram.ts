@@ -94,17 +94,28 @@ export class TelegramAdapter implements PlatformAdapter {
     try { this.tg.HapticFeedback?.notificationOccurred(type); } catch { /* ignore */ }
   }
 
+  /**
+   * Opens Telegram's native "send to chat" sheet with the result text and a
+   * link back to the game pre-filled. openTelegramLink is the only reliable
+   * way to post into a chat from a Mini App (there is no direct post API).
+   */
   async share(text: string): Promise<boolean> {
+    const url = encodeURIComponent(`${location.origin}${location.pathname}`);
+    const link = `https://t.me/share/url?url=${url}&text=${encodeURIComponent(text)}`;
     try {
-      if (this.tg.shareMessage) {
-        this.tg.shareMessage(text);
+      if (this.tg.openTelegramLink) {
+        this.tg.openTelegramLink(link);
         return true;
       }
-      // Fallback: open tg: link
-      this.tg.openTelegramLink?.(`https://t.me/share/url?url=${encodeURIComponent(location.href)}&text=${encodeURIComponent(text)}`);
+      window.open(link, '_blank');
       return true;
     } catch {
-      return false;
+      try {
+        void navigator.clipboard?.writeText(text);
+        return true;
+      } catch {
+        return false;
+      }
     }
   }
 

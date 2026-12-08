@@ -76,10 +76,10 @@ export class Input {
   /** True when #app is CSS-rotated 90° (Telegram portrait virtual landscape). */
   rotated = false;
 
-  /** Screen coords -> #app local coords (inverse of the 90° CW rotation). */
+  /** Screen coords -> #app local coords (inverse of the 90° CCW rotation). */
   private mapPointer(e: PointerEvent): { x: number; y: number } {
     if (!this.rotated) return { x: e.clientX, y: e.clientY };
-    return { x: e.clientY, y: window.innerWidth - e.clientX };
+    return { x: window.innerHeight - e.clientY, y: e.clientX };
   }
 
   private onPointerDown = (e: PointerEvent): void => {
