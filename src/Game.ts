@@ -701,7 +701,10 @@ export class Game {
    *  Blocking + queued: several species in one wave are explained one by
    *  one, each with an explicit «ОК», and the world stays frozen until then. */
   private maybeEnemyHint(type: EnemyType): void {
-    const id = `enemy_${type}`;
+    this.queueHint(`enemy_${type}`);
+  }
+
+  private queueHint(id: string): void {
     if (this.save.seenHints.includes(id)) return;
     this.save.seenHints.push(id);
     void this.persist();
@@ -779,6 +782,8 @@ export class Game {
    */
   private pickWaveEnemy(): EnemyType {
     const w = this.wave;
+    // Wave 2 introduces mosquitoes alone (wave 1 is the totem spotlight).
+    if (w === 2) return 'mosquito';
     const opts: { type: EnemyType; w: number }[] = [
       { type: 'mosquito', w: 30 },
       { type: 'goose', w: w >= 2 ? 22 + Math.min(18, w) : 0 },
@@ -874,6 +879,7 @@ export class Game {
   private spawnTower(): void {
     const capy = this.capybara;
     if (!capy) return;
+    this.queueHint('tower');
     const hpScale = 1 + Math.max(0, this.wave - 1) * 0.18;
     const t = this.acquireTower();
     // Towers stand between the player and the chaos: mid-field ring.
@@ -1143,7 +1149,8 @@ export class Game {
             this.music.setIntensity(1);
           } else {
             this.setPhase('wave', WAVE_TIME_MAX);
-            this.waveBudget = 10 + this.wave * 6;
+            // Wave 1 is a tower-only spotlight wave; mosquitoes get wave 2.
+            this.waveBudget = this.wave === 1 ? 0 : 10 + this.wave * 6;
             this.waveSpawned = 0;
             this.waveTowersSpawned = 0;
             this.spawnTimer = 0.2;
@@ -1176,7 +1183,10 @@ export class Game {
           this.spawnTower();
         }
         const timeUp = this.phaseTimer <= 0;
-        const cleaned = this.waveSpawned >= this.waveBudget && alive === 0 && this.towers.length === 0;
+        // All of this wave's totems must have risen AND fallen before a clean end,
+        // so the tower-only wave 1 can't clear itself before the totem spawns.
+        const cleaned = this.waveSpawned >= this.waveBudget && alive === 0 &&
+          this.waveTowersSpawned >= this.towersWanted() && this.towers.length === 0;
         if (timeUp || cleaned) {
           // Timeout: the next wave starts even if stragglers or totems are
           // still on the field — leftover chaos keeps pressing you.
