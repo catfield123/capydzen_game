@@ -24,6 +24,10 @@ import type { PlatformAdapter } from './platform/types';
 import { DEFAULT_SAVE, type SaveData } from './platform/types';
 import { UiManager } from './ui/UiManager';
 
+/** A wave force-ends after this many seconds even if the field isn't clean,
+ *  so the next wave always arrives on schedule and leftovers stay dangerous. */
+const WAVE_TIME_MAX = 50;
+
 /** Optional: URL of a tiny backend (e.g. Cloudflare Worker) holding the bot
  *  token for native `WebApp.shareMessage` rich cards. Empty = plain share. */
 const SHARE_PROXY_URL = '';
@@ -1048,7 +1052,8 @@ export class Game {
         // Towers are NOT spawned during the breather — they belong to the
         // wave and must all be destroyed before the next round starts.
         // The breather only ends when the field is actually clean.
-        if (this.phaseTimer <= 0 && this.enemies.length === 0 && this.towers.length === 0) {
+        // Fixed breather length: leftovers carry over into the next wave.
+        if (this.phaseTimer <= 0) {
           this.setPhase('warning', 2.3);
           this.ui.showBanner(t('banner_wave'), true);
           this.sfx.waveStart();
@@ -1069,7 +1074,7 @@ export class Game {
             this.spawnEnemy('croc');
             this.music.setIntensity(1);
           } else {
-            this.setPhase('wave', 999);
+            this.setPhase('wave', WAVE_TIME_MAX);
             this.waveBudget = 10 + this.wave * 6;
             this.waveSpawned = 0;
             this.waveTowersSpawned = 0;
@@ -1097,12 +1102,17 @@ export class Game {
         // over only when every enemy AND every totem is destroyed. No refills
         // — once a totem falls for good, it stays fallen.
         this.towerTimer -= dt;
-        if (this.towerTimer <= 0 && this.waveTowersSpawned < this.towersWanted()) {
+        if (this.towerTimer <= 0 && this.waveTowersSpawned < this.towersWanted() && this.towers.length < 8) {
           this.towerTimer = 6;
           this.waveTowersSpawned++;
           this.spawnTower();
         }
-        if (this.waveSpawned >= this.waveBudget && alive === 0 && this.towers.length === 0) {
+        const timeUp = this.phaseTimer <= 0;
+        const cleaned = this.waveSpawned >= this.waveBudget && alive === 0 && this.towers.length === 0;
+        if (timeUp || cleaned) {
+          // Timeout: the next wave starts even if stragglers or totems are
+          // still on the field — leftover chaos keeps pressing you.
+          if (timeUp && !cleaned) this.ui.showBanner(t('banner_urgent'), true);
           this.waveCleared();
         }
         break;
