@@ -54,7 +54,10 @@ export class TelegramAdapter implements PlatformAdapter {
       tg.expand();
       tg.disableVerticalSwipes?.();
       // Games feel best in landscape fullscreen; ignore failures (compact windows etc).
-      try { tg.lockOrientation?.(); } catch { /* ignore */ }
+      // lockOrientation REQUIRES the 'landscape' argument per Bot API docs;
+      // calling it bare is a silent no-op — this is what kept us on the
+      // rotation hack on devices that could go real landscape.
+      try { tg.lockOrientation?.('landscape'); } catch { /* ignore */ }
       tg.requestFullscreen?.({ immersive: true } as any)?.catch?.(() => {});
 
       // Theme sync — best effort, game has its own palette but honor accents.
@@ -135,7 +138,7 @@ export class TelegramAdapter implements PlatformAdapter {
   toggleFullscreen(): void {
     try { this.tg.requestFullscreen?.({ immersive: true }); } catch { /* ignore */ }
     try { this.tg.expand?.(); } catch { /* ignore */ }
-    try { this.tg.lockOrientation?.(); } catch { /* ignore */ }
+    try { this.tg.lockOrientation?.('landscape'); } catch { /* ignore */ }
   }
 
   isFullscreen(): boolean { return true; }

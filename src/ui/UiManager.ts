@@ -360,6 +360,7 @@ export class UiManager {
         </div>
         <div class="btn-row">
           <button class="btn secondary" data-act="stickrot" id="stickrot-btn"></button>
+          <button class="btn secondary" data-act="debug" data-k="set_debug"></button>
         </div>
         <div class="btn-row">
           <button class="btn secondary" data-act="reset_hints" data-k="set_reset_hints"></button>
@@ -376,6 +377,10 @@ export class UiManager {
       this.game.cycleStickRot();
       this.game.uiClick();
       rotLabel();
+    });
+    el.querySelector('[data-act="debug"]')?.addEventListener('click', () => {
+      this.game.toggleDebug();
+      this.game.uiClick();
     });
     el.querySelector('[data-act="reset_hints"]')?.addEventListener('click', () => {
       this.game.resetHints();

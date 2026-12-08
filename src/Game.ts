@@ -716,6 +716,44 @@ export class Game {
     this.ui.showBlockingHint(id, () => this.pumpHints());
   }
 
+  /** On-device geometry dump for bug hunting (settings toggle). */
+  private debugEl: HTMLElement | null = null;
+  private debugTimer: ReturnType<typeof setInterval> | null = null;
+
+  toggleDebug(): void {
+    if (this.debugEl) {
+      this.debugEl.remove();
+      this.debugEl = null;
+      if (this.debugTimer) clearInterval(this.debugTimer);
+      this.debugTimer = null;
+      return;
+    }
+    const el = document.createElement('div');
+    el.style.cssText = 'position:fixed;left:4px;top:4px;z-index:9999;background:rgba(0,0,0,.85);color:#0f0;font:12px monospace;padding:8px;white-space:pre;pointer-events:none;max-width:90vw;';
+    document.body.appendChild(el);
+    this.debugEl = el;
+    const rect = (sel: string): string => {
+      const e = document.querySelector(sel);
+      if (!e) return `${sel}: —`;
+      const b = e.getBoundingClientRect();
+      return `${sel} ${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.width)}×${Math.round(b.height)}`;
+    };
+    const draw = (): void => {
+      const vv = window.visualViewport;
+      const app = document.getElementById('app');
+      const cs = app ? getComputedStyle(app) : null;
+      el.textContent = [
+        `inner ${innerWidth}×${innerHeight} vv ${vv ? Math.round(vv.width) + '×' + Math.round(vv.height) : '—'} dpr ${devicePixelRatio}`,
+        `rotated ${document.body.classList.contains('rotated')} vl ${this.virtualLandscape}`,
+        `transform ${cs ? cs.transform : '—'} ${cs ? cs.transformOrigin : ''}`,
+        rect('#app'), rect('#ui-root'), rect('.menu-screen'), rect('#game-canvas'),
+        `lw ${getComputedStyle(document.documentElement).getPropertyValue('--lw').trim()}`,
+      ].join('\n');
+    };
+    draw();
+    this.debugTimer = setInterval(draw, 500);
+  }
+
   /** Settings dial: rotate the virtual stick by quarter turns. */
   cycleStickRot(): void {
     const cur = ((this.save.settings.stickRot ?? 0) + 1) % 4;

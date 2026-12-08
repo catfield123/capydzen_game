@@ -294,6 +294,7 @@ html, body {
   padding: calc(16px + var(--safe-top)) 16px calc(16px + var(--safe-bottom));
   padding-right: calc(16px + var(--chrome-right, 0px)); /* keep clear of TG chrome */
   overflow-y: auto; /* landscape logical height is short — must scroll */
+  overflow-x: hidden; /* no phantom horizontal scroll in the rotated view */
   overscroll-behavior: contain;
   text-align: center;
 }
