@@ -14,6 +14,7 @@
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | архитектура: модули, boot-flow, виртуальный ландшафт, ввод, аудио, грабли |
 | [docs/PLAN.md](docs/PLAN.md) | хроника сделанного, открытые вопросы, риски, runbook |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | roadmap по майлстоунам с приоритетами и оценками |
+| [docs/BUILD_SYSTEM.md](docs/BUILD_SYSTEM.md) | дизайн билдовой системы: навыки, механические пассивки, драфт v2 |
 
 ## Режимы
 
