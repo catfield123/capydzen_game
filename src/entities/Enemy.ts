@@ -83,6 +83,10 @@ export class Enemy {
   shootCd = 1.5 + Math.random() * 2;
   onShoot: ((pos: THREE.Vector3, dir: THREE.Vector3) => void) | null = null;
 
+  // build-system hooks
+  stunTimer = 0; // stunned by Static Field / Zen Wave: no AI, no attacks
+  slowMul = 1;   // puddle slow multiplier (1 = normal speed)
+
   // overhead HP bar
   bar: ReturnType<typeof createHpBar>;
   barHeight: number;
@@ -162,6 +166,8 @@ export class Enemy {
     this.vel.set(0, 0, 0);
     this.kb.set(0, 0, 0);
     this.attackCd = 0.5;
+    this.stunTimer = 0;
+    this.slowMul = 1;
     this.crocState = 'chase';
     this.crocTimer = 1 + Math.random();
     this.lungeHit = false;
@@ -236,7 +242,12 @@ export class Enemy {
 
     let move = new THREE.Vector3();
 
-    if (this.type === 'croc') {
+    const stunned = this.stunTimer > 0;
+    if (stunned) this.stunTimer -= dt; // frozen: Static Field / Zen Wave stun
+
+    if (stunned) {
+      // Stay put; separation/knockback still apply below so crowds jostle.
+    } else if (this.type === 'croc') {
       move.copy(this.updateCroc(dt, toPlayer, dist));
     } else if (this.type === 'snapper') {
       move.copy(this.updateSnapper(dt, toPlayer, dist));
@@ -245,7 +256,7 @@ export class Enemy {
     } else if (this.type === 'leech') {
       move.copy(this.updateLeech(dt, toPlayer, dist));
     } else {
-      const speed = this.stats.speed * this.speedScale;
+      const speed = this.stats.speed * this.speedScale * this.slowMul;
       // Chase with a sinusoidal wobble so movement feels alive.
       this.wobblePhase += dt * (this.type === 'mosquito' ? 9 : 5);
       const wobbleAmp = this.type === 'mosquito' ? 0.9 : 0.35;
@@ -275,7 +286,7 @@ export class Enemy {
     this.rig.group.position.copy(this.pos);
 
     // Ranged attack (goose spits feathers from a stand-off distance).
-    if (this.ranged && this.type === 'goose') {
+    if (!stunned && this.ranged && this.type === 'goose') {
       this.shootCd -= dt;
       // Fire when in range and not point-blank (so it kites rather than suiciding).
       if (this.shootCd <= 0 && dist > 3.5 && dist < FEATHER_RANGE) {
@@ -286,7 +297,7 @@ export class Enemy {
     }
 
     // Leech slowly regenerates while alive (vampire sustain).
-    if (this.type === 'leech' && this.hp < this.maxHp) {
+    if (!stunned && this.type === 'leech' && this.hp < this.maxHp) {
       this.hp = Math.min(this.maxHp, this.hp + 2.5 * dt);
       this.bar.set(this.hpFraction);
     }

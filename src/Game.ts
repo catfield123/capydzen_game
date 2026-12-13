@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { Sfx } from './audio/Sfx';
 import { Music } from './audio/Music';
-import { PERKS, SKINS, UPGRADES, upgradeById, type MutableStats, type UpgradeDef } from './data/upgrades';
+import { PERKS, SKINS, UPGRADES, upgradeById, type MutableStats, type Tag, type UpgradeDef } from './data/upgrades';
+import { skillById, skillCd, type SkillKind } from './data/skills';
 import { CameraRig } from './core/CameraRig';
 import { EventBus } from './core/EventBus';
 import { Input } from './core/Input';
@@ -122,8 +123,24 @@ export class Game {
     maxHp: 100, speed: 9.5, dashCooldown: 2, dashDuration: 0.22, magnetRadius: 3.2,
     auraRadius: 4.2, auraDamage: 12, auraCooldown: 1.15, fruitValue: 1, contactInvuln: 0.6, regenRate: 0,
     dashDamage: 30, dashRange: 1,
+    thorns: 0, secondWind: false, auraStun: 0, luckyChance: 0,
   };
   private regenAccum = 0;
+
+  // ---- build system: one active skill per run (docs/BUILD_SYSTEM.md) ----
+  runSkill: SkillKind | null = null;
+  skillLevel = 0;
+  skillCdTimer = 0;
+  private mechanicOffered = false;
+  private vortices: {
+    mesh: THREE.Group; t: number; dur: number;
+    from: THREE.Vector3; dir: THREE.Vector3; range: number; dmg: number; hits: Set<Enemy>;
+  }[] = [];
+  private puddles: {
+    mesh: THREE.Mesh; pos: THREE.Vector3; r: number;
+    life: number; slow: number; burn: number;
+  }[] = [];
+  private puddleDash: { t: number; dur: number; from: THREE.Vector3; to: THREE.Vector3; level: number } | null = null;
 
   // spawner
   private waveBudget = 0;
@@ -408,6 +425,16 @@ export class Game {
     this.waveBudget = 0;
     this.waveSpawned = 0;
     this.regenAccum = 0;
+    // Build system reset.
+    this.runSkill = null;
+    this.skillLevel = 0;
+    this.skillCdTimer = 0;
+    this.mechanicOffered = false;
+    this.puddleDash = null;
+    this.clearSkillEntities();
+    this.input.setSkillIcon(null);
+    this.ui.setBuildChips([]);
+    this.input.setSkillCooldown(0);
     this.dying = false;
     this.deathTimer = 0;
     this.time.reset();
@@ -420,6 +447,7 @@ export class Game {
       maxHp: 100, speed: 9.5, dashCooldown: 2.0, dashDuration: 0.22, magnetRadius: 3.2,
       auraRadius: 4.2, auraDamage: 12, auraCooldown: 1.15, fruitValue: 1, contactInvuln: 0.6, regenRate: 0,
       dashDamage: 30, dashRange: 1,
+      thorns: 0, secondWind: false, auraStun: 0, luckyChance: 0,
     };
     for (const perk of PERKS) {
       if (this.save.ownedPerks.includes(perk.id)) perk.apply(s as MutableStats);
@@ -491,6 +519,7 @@ export class Game {
   // ================= upgrades & meta =================
 
   applyUpgrade(id: string): void {
+    if (id.startsWith('skill:')) { this.applySkillLevel(); return; }
     const def: UpgradeDef = upgradeById(id);
     const before = this.stats.auraRadius;
     def.apply(this.stats);
@@ -500,6 +529,7 @@ export class Game {
       this.toast(t('max_aura'));
     }
     if (id === 'maxHp') this.capybara?.heal(25);
+    if (id === 'secondWind' && this.capybara) this.capybara.secondWindUsed = false; // arm immediately
     this.upgradeLevels[id] = (this.upgradeLevels[id] ?? 0) + 1;
     this.pendingLevelUps = Math.max(0, this.pendingLevelUps - 1);
 
@@ -513,6 +543,8 @@ export class Game {
     }
     this.sfx.levelUp();
     this.platform.hapticNotify('success');
+    if (def.kind === 'mechanic') this.toast(`${def.icon} ${t(`up_${id}_name`)}`);
+    this.refreshBuildChips();
 
     if (this.pendingLevelUps > 0) {
       this.ui.showUpgrade(this.pickUpgrades(), this.level);
@@ -522,14 +554,138 @@ export class Game {
     }
   }
 
+  /** Level-3 skill draft confirmation (UI calls this from the skill modal). */
+  applySkill(id: SkillKind): void {
+    this.runSkill = id;
+    this.skillLevel = 1;
+    this.skillCdTimer = 0;
+    this.pendingLevelUps = Math.max(0, this.pendingLevelUps - 1);
+    const def = skillById(id);
+    this.input.setSkillIcon(def.icon);
+    this.sfx.levelUp();
+    this.platform.hapticNotify('success');
+    if (this.capybara) {
+      this.particles.burst(this.capybara.pos.clone().setY(1.5), {
+        count: Math.round(30 * this.particleScale), color: 0x7ec8ff, color2: 0xffe28a,
+        speed: 8, up: 5, size: 0.55, life: 0.9, gravity: -7,
+      });
+      this.rig.addFovKick(7);
+    }
+    this.toast(`${def.icon} ${t(`skill_${id}_name`)}`);
+    this.refreshBuildChips();
+    if (this.pendingLevelUps > 0) {
+      this.ui.showUpgrade(this.pickUpgrades(), this.level);
+    } else {
+      this.ui.hideOverlay();
+      this.state = 'playing';
+    }
+  }
+
+  /** Skill level-up card picked (id = `skill:<kind>:<targetLevel>`). */
+  private applySkillLevel(): void {
+    if (!this.runSkill) return;
+    this.skillLevel = Math.min(3, this.skillLevel + 1);
+    this.pendingLevelUps = Math.max(0, this.pendingLevelUps - 1);
+    this.sfx.levelUp();
+    this.platform.hapticNotify('success');
+    if (this.capybara) {
+      this.particles.burst(this.capybara.pos.clone().setY(1.5), {
+        count: Math.round(22 * this.particleScale), color: 0x7ec8ff, color2: 0xffffff,
+        speed: 6, up: 4, size: 0.5, life: 0.8, gravity: -7,
+      });
+    }
+    this.refreshBuildChips();
+    if (this.pendingLevelUps > 0) {
+      this.ui.showUpgrade(this.pickUpgrades(), this.level);
+    } else {
+      this.ui.hideOverlay();
+      this.state = 'playing';
+    }
+  }
+
+  /**
+   * Draft v2 (docs/BUILD_SYSTEM.md §5):
+   *  • 60% — two cards share an archetype tag, 25% — three different tags,
+   *    15% — pure random;
+   *  • pity: a mechanic card is guaranteed by level 4 if none was offered;
+   *  • the owned skill's level-up card appears at levels 5 & 7 (and 25% otherwise).
+   */
   private pickUpgrades(): UpgradeDef[] {
-    const pool = [...UPGRADES];
+    const pool = UPGRADES.filter((u) => (this.upgradeLevels[u.id] ?? 0) < u.maxStacks);
     const picks: UpgradeDef[] = [];
-    while (picks.length < 3 && pool.length) {
-      const i = Math.floor(Math.random() * pool.length);
-      picks.push(pool.splice(i, 1)[0]);
+    const draw = (src: UpgradeDef[]): UpgradeDef | null => {
+      if (!src.length) return null;
+      const i = Math.floor(Math.random() * src.length);
+      const u = src.splice(i, 1)[0];
+      const gi = pool.indexOf(u);
+      if (gi >= 0) pool.splice(gi, 1);
+      picks.push(u);
+      return u;
+    };
+    const fill = (): void => { while (picks.length < 3 && pool.length) draw(pool); };
+
+    const r = Math.random();
+    const tags: Tag[] = ['zen', 'dash', 'harvest', 'vitality'];
+    if (r < 0.6) {
+      const main = tags[Math.floor(Math.random() * tags.length)];
+      let guard = 0;
+      while (picks.length < 2 && guard++ < 24) {
+        if (!draw(pool.filter((u) => u.tag === main))) break;
+      }
+      fill();
+    } else if (r < 0.85) {
+      const order = [...tags].sort(() => Math.random() - 0.5);
+      for (const tag of order) {
+        if (picks.length >= 3) break;
+        draw(pool.filter((u) => u.tag === tag));
+      }
+      fill();
+    } else {
+      fill();
+    }
+
+    // Pity: guarantee a mechanic card by level 4 if none was ever offered.
+    if (!this.mechanicOffered && this.level >= 4 && picks.length) {
+      const mechPool = UPGRADES.filter(
+        (u) => u.kind === 'mechanic' && (this.upgradeLevels[u.id] ?? 0) < u.maxStacks && !picks.includes(u),
+      );
+      if (mechPool.length) {
+        const m = mechPool[Math.floor(Math.random() * mechPool.length)];
+        picks[picks.length - 1] = m;
+      }
+    }
+    if (picks.some((u) => u.kind === 'mechanic')) this.mechanicOffered = true;
+
+    // Skill level-up card injection.
+    const skillCard = this.makeSkillCard();
+    if (skillCard && (this.level === 5 || this.level === 7 || Math.random() < 0.25)) {
+      const statSlot = picks.findIndex((u) => u.kind !== 'skill');
+      picks[statSlot >= 0 ? statSlot : 0] = skillCard;
     }
     return picks;
+  }
+
+  /** Draft card for leveling the currently owned skill (id carries the target level). */
+  private makeSkillCard(): UpgradeDef | null {
+    if (!this.runSkill || this.skillLevel >= 3) return null;
+    const def = skillById(this.runSkill);
+    return {
+      id: `skill:${def.id}:${this.skillLevel + 1}`,
+      icon: def.icon, kind: 'skill', tag: def.tag, maxStacks: 3,
+      apply: () => { /* applied via applySkillLevel() */ },
+    };
+  }
+
+  /** Re-render the HUD build chips from upgradeLevels + owned skill. */
+  private refreshBuildChips(): void {
+    const chips: { icon: string; lv?: number }[] = [];
+    for (const [id, n] of Object.entries(this.upgradeLevels)) {
+      if (id.startsWith('skill:')) continue;
+      const def = UPGRADES.find((u) => u.id === id);
+      if (def) chips.push({ icon: def.icon, lv: n > 1 ? n : undefined });
+    }
+    if (this.runSkill) chips.push({ icon: skillById(this.runSkill).icon, lv: this.skillLevel });
+    this.ui.setBuildChips(chips);
   }
 
   private checkLevelUp(): void {
@@ -541,7 +697,11 @@ export class Game {
     }
     if (this.pendingLevelUps > 0 && this.state === 'playing') {
       this.state = 'upgrade';
-      this.ui.showUpgrade(this.pickUpgrades(), this.level);
+      if (this.level >= 3 && !this.runSkill) {
+        this.ui.showSkillPick(); // level 3: skill draft (blocking)
+      } else {
+        this.ui.showUpgrade(this.pickUpgrades(), this.level);
+      }
     }
   }
 
@@ -1238,6 +1398,8 @@ export class Game {
     this.runOranges += 5;
     this.ui.showBanner(t('banner_wave_cleared'));
     this.sfx.waveClear();
+    // Second Wind re-arms after each wave.
+    if (this.capybara) this.capybara.secondWindUsed = false;
     this.wave++;
     this.setPhase('chill', 11);
     this.towerTimer = 1.2;
@@ -1271,6 +1433,13 @@ export class Game {
       if (d > r + e.stats.radius) continue;
       const dir = new THREE.Vector3(dx, 0, dz).normalize();
       this.damageEnemy(e, capy.stats.auraDamage, dir);
+      // Static Field mechanic: aura pulses stun flyers.
+      if (capy.stats.auraStun > 0 && (e.type === 'mosquito' || e.type === 'wasp')) {
+        e.stunTimer = Math.max(e.stunTimer, capy.stats.auraStun);
+        this.particles.burst(e.pos.clone(), {
+          count: 3, color: 0xfff2a8, speed: 2.5, up: 2, size: 0.25, life: 0.3, gravity: -1,
+        });
+      }
       hitAny = true;
     }
     // The aura also swats enemy feathers out of the air — a reason to stand
@@ -1466,6 +1635,199 @@ export class Game {
     this.addScore(50);
   }
 
+  // ================= BUILD SYSTEM: active skills (docs/BUILD_SYSTEM.md §3) ==========
+
+  private useSkill(): void {
+    if (this.state !== 'playing' || this.dying || !this.runSkill) return;
+    if (this.skillCdTimer > 0 || this.puddleDash) return;
+    const def = skillById(this.runSkill);
+    this.skillCdTimer = skillCd(def, this.skillLevel);
+    this.input.setSkillCooldown(1);
+    if (this.runSkill === 'zenwave') this.castZenWave(this.skillLevel);
+    else if (this.runSkill === 'vortex') this.castVortex(this.skillLevel);
+    else this.castPuddle(this.skillLevel);
+    this.platform.haptic('medium');
+  }
+
+  /** Дзен-волна: big slow ring, 4x aura damage, stun + knockback; Lv3 heals 10. */
+  private castZenWave(level: number): void {
+    const capy = this.capybara!;
+    const R = [9, 11, 13][level - 1];
+    const dmg = capy.stats.auraDamage * 4;
+    this.spawnRing(capy.pos, R, 0.5, 0x9dffc8, 0.85);
+    this.spawnRing(capy.pos, R * 0.72, 0.4, 0xffffff, 0.6);
+    this.screenFx.flash('#eaffef', 0.45, 220);
+    this.rig.addTrauma(0.5);
+    this.rig.addFovKick(6);
+    this.time.hitStop(0.04);
+    this.sfx.zenBurst();
+    for (const e of [...this.enemies]) {
+      if (!e.alive) continue;
+      const dx = e.pos.x - capy.pos.x, dz = e.pos.z - capy.pos.z;
+      if (Math.hypot(dx, dz) > R + e.stats.radius) continue;
+      const dir = new THREE.Vector3(dx, 0, dz).normalize();
+      e.stunTimer = Math.max(e.stunTimer, e.isBoss ? 0.4 : 0.8);
+      if (!e.isBoss) e.kb.addScaledVector(dir, 10);
+      this.damageEnemy(e, dmg, dir);
+      this.particles.burst(e.pos.clone().setY(1.2), {
+        count: 5, color: 0xffe28a, speed: 3, up: 3.5, size: 0.3, life: 0.4, gravity: -2,
+      });
+    }
+    for (const t of [...this.towers]) {
+      if (!t.alive) continue;
+      if (Math.hypot(t.pos.x - capy.pos.x, t.pos.z - capy.pos.z) < R + t.state.radius) {
+        this.damageTower(t, dmg * 0.75);
+      }
+    }
+    if (level >= 3) capy.heal(10);
+  }
+
+  /** Оранжевый вихрь: boomerang orange, 1.5x dash damage; Lv2 doubles, Lv3 splits in two. */
+  private castVortex(level: number): void {
+    const capy = this.capybara!;
+    const dir = new THREE.Vector3(this.input.move.x, 0, this.input.move.y);
+    if (dir.lengthSq() < 0.01) dir.set(Math.sin(capy.yaw), 0, Math.cos(capy.yaw));
+    dir.normalize();
+    const count = level >= 3 ? 2 : 1;
+    const range = level >= 3 ? 10 : 8;
+    const dmg = capy.stats.dashDamage * 1.5 * (level >= 2 ? 2 : 1);
+    const angles = count === 1 ? [0] : [-0.45, 0.45];
+    for (const a of angles) {
+      const d = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), a);
+      const mesh = new THREE.Group();
+      const orange = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(0.42, 1),
+        new THREE.MeshLambertMaterial({ color: 0xffa63e, flatShading: true, emissive: 0x552800 }),
+      );
+      mesh.add(orange);
+      const stem = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.05, 0.07, 0.16, 5),
+        new THREE.MeshLambertMaterial({ color: 0x6b8f3d, flatShading: true }),
+      );
+      stem.position.y = 0.46;
+      mesh.add(stem);
+      mesh.position.copy(capy.pos).setY(1.1);
+      this.scene.add(mesh);
+      this.vortices.push({
+        mesh, t: 0, dur: (range / 14) * 2, from: capy.pos.clone(), dir: d, range, dmg, hits: new Set(),
+      });
+    }
+    this.sfx.dash();
+    this.particles.burst(capy.pos.clone().setY(1.2), {
+      count: 10, color: 0xffa63e, color2: 0xffe28a, speed: 4, up: 2, size: 0.35, life: 0.35, gravity: -3,
+    });
+  }
+
+  /** Ледяная дорожка: slide 12 units (invulnerable), leave puddles that slow enemies. */
+  private castPuddle(level: number): void {
+    const capy = this.capybara!;
+    const dir = new THREE.Vector3(this.input.move.x, 0, this.input.move.y);
+    if (dir.lengthSq() < 0.01) dir.set(Math.sin(capy.yaw), 0, Math.cos(capy.yaw));
+    dir.normalize();
+    const from = capy.pos.clone();
+    const to = from.clone().addScaledVector(dir, 12);
+    const d = Math.hypot(to.x, to.z);
+    const maxR = this.arenaRadius() - 2;
+    if (d > maxR) { const k = maxR / d; to.x *= k; to.z *= k; }
+    to.y = 0;
+    this.puddleDash = { t: 0, dur: 0.25, from, to, level };
+    capy.invulnTimer = Math.max(capy.invulnTimer, 0.3);
+    this.sfx.dash();
+    this.particles.burst(from.clone().setY(0.6), {
+      count: 14, color: 0x7ec8ff, speed: 5, up: 2, size: 0.4, life: 0.4, gravity: -3,
+    });
+  }
+
+  private spawnPuddle(pos: THREE.Vector3, level: number): void {
+    const r = level >= 3 ? 3.5 : 3;
+    const mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(r, r, 0.06, 22),
+      new THREE.MeshBasicMaterial({ color: 0x6db3d9, transparent: true, opacity: 0.5, depthWrite: false }),
+    );
+    mesh.position.set(pos.x, 0.06, pos.z);
+    this.scene.add(mesh);
+    this.puddles.push({ mesh, pos: pos.clone(), r, life: 4, slow: level >= 3 ? 0.3 : 0.5, burn: level >= 3 ? 4 : 0 });
+    this.spawnRing(pos, r, 0.35, 0x7ec8ff, 0.6);
+  }
+
+  private clearSkillEntities(): void {
+    for (const v of this.vortices) this.scene.remove(v.mesh);
+    this.vortices.length = 0;
+    for (const p of this.puddles) this.scene.remove(p.mesh);
+    this.puddles.length = 0;
+  }
+
+  private updateSkills(dt: number): void {
+    this.skillCdTimer = Math.max(0, this.skillCdTimer - dt);
+    // Boomerang vortices.
+    for (let i = this.vortices.length - 1; i >= 0; i--) {
+      const v = this.vortices[i];
+      v.t += dt;
+      const k = v.t / v.dur;
+      const pos = new THREE.Vector3();
+      if (k < 0.5) {
+        pos.copy(v.from).addScaledVector(v.dir, k * 2 * v.range);
+      } else {
+        pos.copy(v.from).addScaledVector(v.dir, (1 - (k - 0.5) * 2) * v.range);
+        // Return leg vacuums nearby fruit.
+        for (let pi = this.pickups.length - 1; pi >= 0; pi--) {
+          const p = this.pickups[pi];
+          if (p.kind === 'xp') continue;
+          if (Math.hypot(p.pos.x - pos.x, p.pos.z - pos.z) < 1.9) {
+            this.collectPickup(p);
+            p.despawn();
+            this.pickups.splice(pi, 1);
+            this.pickupPools[p.kind].push(p);
+          }
+        }
+      }
+      v.mesh.position.set(pos.x, 1.1 + Math.sin(v.t * 14) * 0.12, pos.z);
+      v.mesh.rotation.y += dt * 12;
+      // Outgoing leg pierces.
+      if (k < 0.55) {
+        for (const e of [...this.enemies]) {
+          if (!e.alive || v.hits.has(e)) continue;
+          if (Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z) < e.stats.radius + 1.0) {
+            v.hits.add(e);
+            const dir = new THREE.Vector3(e.pos.x - pos.x, 0, e.pos.z - pos.z).normalize();
+            this.damageEnemy(e, v.dmg, dir);
+          }
+        }
+      }
+      if (v.t >= v.dur) {
+        this.scene.remove(v.mesh);
+        this.vortices.splice(i, 1);
+      }
+    }
+    // Puddles: timers, fade, burn ticks (slow is applied in updateEnemies).
+    for (let i = this.puddles.length - 1; i >= 0; i--) {
+      const p = this.puddles[i];
+      p.life -= dt;
+      (p.mesh.material as THREE.MeshBasicMaterial).opacity = 0.5 * Math.min(1, p.life / 0.6);
+      if (p.life <= 0) {
+        this.scene.remove(p.mesh);
+        this.puddles.splice(i, 1);
+        continue;
+      }
+      if (p.burn > 0) {
+        for (const e of [...this.enemies]) {
+          if (!e.alive) continue;
+          if (Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z) >= p.r + e.stats.radius * 0.5) continue;
+          e.hp -= p.burn * dt;
+          e.bar.set(e.hpFraction);
+          if (e.hp <= 0) {
+            const dir = new THREE.Vector3(e.pos.x - this.capybara!.pos.x, 0, e.pos.z - this.capybara!.pos.z).normalize();
+            this.killEnemy(e, dir);
+          } else if (Math.random() < dt * 3) {
+            this.particles.burst(e.pos.clone().setY(0.6), {
+              count: 2, color: 0x7ec8ff, speed: 2, up: 2, size: 0.25, life: 0.3, gravity: -2,
+            });
+          }
+        }
+      }
+    }
+  }
+
   private updateTowers(dt: number): void {
     const capy = this.capybara;
     for (const t of this.towers) {
@@ -1538,7 +1900,12 @@ export class Game {
       const wasHp = capy.hp;
       e.attackCd = 0.9;
       const dmgMul = e.isBoss && e.crocState === 'lunge' ? 1.35 : 1;
-      const hit = capy.takeHit(e.stats.damage * dmgMul, dir.multiplyScalar(e.isBoss ? 1.6 : 1));
+      const baseDmg = e.stats.damage * dmgMul;
+      const hit = capy.takeHit(baseDmg, dir.clone().multiplyScalar(e.isBoss ? 1.6 : 1));
+      // Thorns mechanic: reflect a fraction of landed contact damage.
+      if (hit && capy.stats.thorns > 0 && e.alive) {
+        this.damageEnemy(e, baseDmg * capy.stats.thorns, dir.clone().negate());
+      }
       if (hit && isLeech) {
         const drained = Math.min(wasHp - capy.hp, wasHp);
         e.hp = Math.min(e.maxHp, e.hp + drained * 0.7);
@@ -1675,6 +2042,34 @@ export class Game {
       if (this.input.consumeDash()) {
         if (capy.tryDash(this.input.move)) { /* juice via event */ }
       }
+
+      // Active skill (E key / skill button).
+      if (this.input.consumeSkill()) this.useSkill();
+
+      // Second Wind proc: one free save per wave (mechanic card).
+      if (capy.secondWindTriggered) {
+        capy.secondWindTriggered = false;
+        this.ui.showBanner(t('banner_secondwind'));
+        this.spawnRing(capy.pos, 6, 0.45, 0xff9ab0, 0.7);
+        this.screenFx.flash('#ffd7e0', 0.5, 250);
+        this.rig.addTrauma(0.4);
+        this.sfx.zenBurst();
+        this.floatText.spawn(capy.pos.clone().setY(2.2), '💗', '#ff9ab0', 1.4);
+      }
+
+      // Puddle-slide dash (skill: ice road): scripted lerp, invulnerable mid-slide.
+      if (this.puddleDash) {
+        const pd = this.puddleDash;
+        pd.t += dt;
+        const k = Math.min(1, pd.t / pd.dur);
+        capy.pos.lerpVectors(pd.from, pd.to, k);
+        capy.invulnTimer = Math.max(capy.invulnTimer, 0.05);
+        if (k >= 1) {
+          this.spawnPuddle(pd.to, pd.level);
+          if (pd.level >= 2) this.spawnPuddle(pd.from, pd.level);
+          this.puddleDash = null;
+        }
+      }
       // Dash dust trail.
       if (capy.dashing && Math.random() < 0.7) {
         this.particles.burst(capy.pos.clone().setY(0.2), {
@@ -1686,7 +2081,7 @@ export class Game {
 
       // Dashing rams enemies and smashes totems (once per target per dash).
       if (capy.dashing) {
-        for (const e of this.enemies) {
+        for (const e of [...this.enemies]) {
           if (!e.alive || this.dashHits.has(e)) continue;
           const d = Math.hypot(e.pos.x - capy.pos.x, e.pos.z - capy.pos.z);
           if (d < e.stats.radius + capy.radius + 0.3) {
@@ -1720,6 +2115,10 @@ export class Game {
 
       this.updatePhases(dt);
       this.updateAura(dt);
+      this.updateSkills(dt);
+      if (this.runSkill) {
+        this.input.setSkillCooldown(this.skillCdTimer / skillCd(skillById(this.runSkill), this.skillLevel));
+      }
       this.updateEnemies(dt);
       this.updateTowers(dt);
       this.updateShots(dt);
@@ -1791,6 +2190,16 @@ export class Game {
       }
     }
     for (const e of enemies) {
+      // Puddle slow (skill: ice road).
+      e.slowMul = 1;
+      for (const p of this.puddles) {
+        if (Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z) < p.r + e.stats.radius * 0.5) {
+          e.slowMul = Math.min(e.slowMul, p.slow);
+          break;
+        }
+      }
+    }
+    for (const e of enemies) {
       e.update(dt, capy.pos, capy.radius, new THREE.Vector3());
     }
   }
@@ -1820,7 +2229,10 @@ export class Game {
     }
     // Fruit.
     this.fruits++;
-    this.runOranges += p.def.value;
+    // Lucky Orange mechanic: chance to triple the fruit value.
+    const lucky = this.stats.luckyChance > 0 && Math.random() < this.stats.luckyChance;
+    const fruitValue = p.def.value * (lucky ? 3 : 1);
+    this.runOranges += fruitValue;
     this.harmony = Math.min(100, this.harmony + p.def.harmony);
     capy.heal(p.def.heal);
     this.addScore(10 * this.stats.fruitValue * p.def.value);
@@ -1829,7 +2241,11 @@ export class Game {
       color: p.kind === 'melon' ? 0x5fd35e : 0xffa63e, color2: 0xffe28a,
       speed: 5, up: 3, size: 0.4, life: 0.5,
     });
-    this.floatText.spawn(p.pos, `+${p.def.value * this.stats.fruitValue}🍊`, p.kind === 'melon' ? '#8fe08a' : '#ffc36e', p.kind === 'melon' ? 1.3 : 1);
+    this.floatText.spawn(p.pos, `+${fruitValue * this.stats.fruitValue}🍊`, p.kind === 'melon' ? '#8fe08a' : '#ffc36e', p.kind === 'melon' ? 1.3 : 1);
+    if (lucky) {
+      this.floatText.spawn(p.pos.clone().setY(p.pos.y + 0.9), '×3 🍀', '#8fe08a', 1.2);
+      this.rig.addTrauma(0.08);
+    }
     if (p.kind === 'melon') {
       this.sfx.eatBig();
       this.rig.addTrauma(0.12);

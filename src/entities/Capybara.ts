@@ -24,6 +24,11 @@ export interface CapybaraStats {
   fruitValue: number;
   contactInvuln: number;
   regenRate: number; // HP per second
+  // --- mechanical flags (build system, docs/BUILD_SYSTEM.md) ---
+  thorns: number;
+  secondWind: boolean;
+  auraStun: number;
+  luckyChance: number;
 }
 
 export const BASE_STATS: CapybaraStats = {
@@ -40,6 +45,10 @@ export const BASE_STATS: CapybaraStats = {
   fruitValue: 1,
   contactInvuln: 0.6,
   regenRate: 0,
+  thorns: 0,
+  secondWind: false,
+  auraStun: 0,
+  luckyChance: 0,
 };
 
 /**
@@ -61,6 +70,12 @@ export class Capybara {
   dashCdTimer = 0;
   invulnTimer = 0;
   dashDir = new THREE.Vector3(0, 0, 1);
+  /** Rain event: looser velocity blend (capybara slides). */
+  slippery = false;
+  /** Second Wind mechanic: consumed once per wave, re-armed by Game. */
+  secondWindUsed = false;
+  /** Set for one frame when Second Wind triggers (Game reads + clears). */
+  secondWindTriggered = false;
 
   private walkPhase = 0;
   private squash = 0;       // >0 squashed, <0 stretched
@@ -109,6 +124,16 @@ export class Capybara {
 
   takeHit(dmg: number, fromDir?: THREE.Vector3): boolean {
     if (this.invulnerable) return false;
+    // Second Wind: one free save per wave — survive a lethal hit at 30 HP.
+    if (this.stats.secondWind && !this.secondWindUsed && this.hp - dmg <= 0) {
+      this.secondWindUsed = true;
+      this.secondWindTriggered = true;
+      this.hp = 30;
+      this.invulnTimer = 1;
+      this.squash = 1;
+      this.bus.emit('capybara:secondWind', this.pos, 0);
+      return true;
+    }
     this.hp = Math.max(0, this.hp - dmg);
     this.invulnTimer = this.stats.contactInvuln;
     this.squash = 0.8;
@@ -142,7 +167,9 @@ export class Capybara {
       ax = moveDir.x * targetSpeed;
       az = moveDir.y * targetSpeed;
     }
-    const blend = 1 - Math.pow(0.0000005, dt); // very snappy
+    const blend = this.slippery
+      ? 1 - Math.pow(0.02, dt) // wet ground: slides instead of stopping
+      : 1 - Math.pow(0.0000005, dt); // very snappy
     this.vel.x += (ax - this.vel.x) * blend;
     this.vel.z += (az - this.vel.z) * blend;
     this.pos.x += this.vel.x * dt;

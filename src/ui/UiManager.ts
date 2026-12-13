@@ -1,5 +1,6 @@
 import type { Game } from '../Game';
 import { PERKS, SKINS, UPGRADES, type UpgradeDef } from '../data/upgrades';
+import { SKILLS, type SkillKind } from '../data/skills';
 import { getLang, onLangChange, setLang, t } from './i18n';
 
 interface RunSummary {
@@ -152,6 +153,7 @@ export class UiManager {
           <div class="bar bar-hp"><div class="bar-fill"></div><div class="bar-label" data-hp-label></div></div>
           <div class="bar bar-xp"><div class="bar-fill"></div></div>
           <div class="bar bar-harmony"><div class="bar-fill"></div><div class="bar-label" data-harmony-label>☯</div></div>
+          <div class="hud-chips" data-chips></div>
         </div>
         <div class="hud-center">
           <div class="hud-wave" data-wave></div>
@@ -187,6 +189,7 @@ export class UiManager {
     this.comboLabel = el.querySelector('[data-combo]') as HTMLElement;
     this.orangeLabel = el.querySelector('[data-oranges]') as HTMLElement;
     this.dashWrap = el.querySelector('[data-dash-wrap]') as HTMLElement;
+    this.chipsEl = el.querySelector('[data-chips]') as HTMLElement;
     this.dashFill = el.querySelector('[data-dash-fill]') as HTMLElement;
     this.dashLabel = el.querySelector('[data-dash-label]') as HTMLElement;
     el.querySelector('[data-act="pause"]')?.addEventListener('click', () => { this.game.togglePause(); });
@@ -194,6 +197,40 @@ export class UiManager {
     this.refreshTexts(el);
     if (this.hintTimer) clearTimeout(this.hintTimer);
     this.hintTimer = setTimeout(() => { if (this.hintEl) this.hintEl.style.opacity = '0'; }, 7000);
+  }
+
+  private chipsEl!: HTMLElement;
+
+  /** Render the run's build as small icon chips under the HUD bars. */
+  setBuildChips(chips: { icon: string; lv?: number }[]): void {
+    if (!this.chipsEl) return;
+    this.chipsEl.innerHTML = chips
+      .map((c) => `<span class="hud-chip">${c.icon}${c.lv && c.lv > 1 ? `<span class="lv">Lv${c.lv}</span>` : ''}</span>`)
+      .join('');
+  }
+
+  /** Level-3 skill draft: pick one of three starting skills (blocking modal). */
+  showSkillPick(): void {
+    const cards = SKILLS.map((s) => `
+        <div class="upgrade-card tag-${s.tag}" data-skill="${s.id}">
+          <span class="icon">${s.icon}</span>
+          <div class="name">${t(`skill_${s.id}_name`)}</div>
+          <div class="desc">${t(`skill_${s.id}_desc`)}</div>
+          <div class="card-badge">${t('badge_skill')}</div>
+        </div>`).join('');
+    const el = this.makeOverlay(`
+      <div class="panel modal">
+        <h2 class="upgrade-title">☯ ${t('pick_skill', { n: this.game.level })}</h2>
+        <div class="upgrade-sub">${t('pick_skill_sub')}</div>
+        <div class="card-row">${cards}</div>
+      </div>
+    `);
+    el.querySelectorAll<HTMLElement>('.upgrade-card').forEach((c) => {
+      c.addEventListener('click', () => {
+        this.game.applySkill(c.dataset.skill as SkillKind);
+        this.game.uiClick();
+      });
+    });
   }
 
   hideHud(): void {
@@ -290,13 +327,19 @@ export class UiManager {
 
   showUpgrade(choices: UpgradeDef[], level: number): void {
     const cards = choices.map((u) => {
-      const lvl = this.game.upgradeLevels[u.id] ?? 0;
+      const isSkill = u.kind === 'skill';
+      const sid = isSkill ? u.id.split(':')[1] : u.id;
+      const lvlShown = isSkill ? parseInt(u.id.split(':')[2], 10) : (this.game.upgradeLevels[u.id] ?? 0) + 1;
+      const name = t(isSkill ? `skill_${sid}_name` : `up_${u.id}_name`);
+      const desc = t(isSkill ? `skill_${sid}_desc` : `up_${u.id}_desc`);
+      const badge = u.kind === 'mechanic' ? t('badge_mech') : isSkill ? t('badge_skill') : '';
       return `
-        <div class="upgrade-card" data-up="${u.id}">
+        <div class="upgrade-card tag-${u.tag}" data-up="${u.id}">
           <span class="icon">${u.icon}</span>
-          <div class="name">${t(`up_${u.id}_name`)}</div>
-          <div class="desc">${t(`up_${u.id}_desc`)}</div>
-          <div class="lvl">${t('upgrade_lv', { n: lvl + 1 })}</div>
+          <div class="name">${name}</div>
+          <div class="desc">${desc}</div>
+          <div class="lvl">${t('upgrade_lv', { n: lvlShown })}</div>
+          ${badge ? `<div class="card-badge">${badge}</div>` : ''}
         </div>`;
     }).join('');
     const el = this.makeOverlay(`

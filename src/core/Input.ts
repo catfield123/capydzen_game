@@ -7,6 +7,7 @@ import * as THREE from 'three';
 export class Input {
   move = new THREE.Vector2(0, 0); // normalized -1..1 (x right, y down on screen = +z world)
   dashQueued = false;
+  skillQueued = false;
   pauseQueued = false;
   confirmQueued = false;
 
@@ -19,6 +20,7 @@ export class Input {
   private joystickBase: HTMLElement;
   private joystickKnob: HTMLElement;
   private dashBtn: HTMLElement;
+  private skillBtn: HTMLElement | null;
   private dashHeld = false;
 
   constructor() {
@@ -26,6 +28,7 @@ export class Input {
     this.joystickBase = document.getElementById('joystick-base') as HTMLElement;
     this.joystickKnob = document.getElementById('joystick-knob') as HTMLElement;
     this.dashBtn = document.getElementById('dash-btn') as HTMLElement;
+    this.skillBtn = document.getElementById('skill-btn');
 
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
@@ -48,6 +51,19 @@ export class Input {
     this.dashBtn.addEventListener('pointerup', release);
     this.dashBtn.addEventListener('pointercancel', release);
 
+    if (this.skillBtn) {
+      const sb = this.skillBtn;
+      sb.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        this.skillQueued = true;
+        sb.classList.add('pressed');
+      });
+      const sRelease = () => { sb.classList.remove('pressed'); };
+      sb.addEventListener('pointerup', sRelease);
+      sb.addEventListener('pointercancel', sRelease);
+    }
+
     // Show touch controls after first touch.
     window.addEventListener('touchstart', () => this.enableTouchUI(), { once: true, passive: true });
     if (window.matchMedia?.('(pointer: coarse)').matches) this.enableTouchUI();
@@ -56,6 +72,10 @@ export class Input {
   private enableTouchUI(): void {
     this.touchActive = true;
     this.dashBtn.classList.remove('hidden');
+    // Skill button visibility is owned by Game (setSkillIcon); only un-hide
+    // the container here when a skill has been chosen.
+    const sb = this.skillBtn;
+    if (sb && !sb.classList.contains('no-skill')) sb.classList.remove('hidden');
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -65,6 +85,7 @@ export class Input {
       this.dashQueued = true;
       e.preventDefault();
     }
+    if (e.code === 'KeyE') this.skillQueued = true;
     if (e.code === 'Escape' || e.code === 'KeyP') this.pauseQueued = true;
     if (e.code === 'Enter') this.confirmQueued = true;
   };
@@ -122,7 +143,7 @@ export class Input {
     const target = e.target as HTMLElement;
     // Ignore presses on UI elements & buttons.
     if (target.closest('button, .panel, .modal, .screen-overlay, .menu-screen, #ui-root .hud')) return;
-    if (target.closest('#dash-btn')) return;
+    if (target.closest('#dash-btn') || target.closest('#skill-btn')) return;
 
     if (e.pointerType === 'touch') {
       if (this.joyId !== null) return; // only one joystick
@@ -198,6 +219,35 @@ export class Input {
     const d = this.dashQueued;
     this.dashQueued = false;
     return d;
+  }
+
+  consumeSkill(): boolean {
+    const s = this.skillQueued;
+    this.skillQueued = false;
+    return s;
+  }
+
+  /** Show/hide the skill button + its emoji. 'no-skill' keeps it hidden until a skill is picked. */
+  setSkillIcon(icon: string | null): void {
+    if (!this.skillBtn) return;
+    if (icon) {
+      this.skillBtn.textContent = icon;
+      this.skillBtn.classList.remove('no-skill');
+      if (this.touchActive) this.skillBtn.classList.remove('hidden');
+    } else {
+      this.skillBtn.textContent = '';
+      this.skillBtn.classList.add('no-skill', 'hidden');
+    }
+  }
+
+  setSkillCooldown(fraction: number): void {
+    if (!this.skillBtn) return;
+    this.skillBtn.classList.toggle('cooldown', fraction > 0);
+    if (fraction > 0) {
+      this.skillBtn.style.background = `conic-gradient(rgba(126,200,255,0.45) ${fraction * 360}deg, rgba(255,255,255,0.10) 0deg)`;
+    } else {
+      this.skillBtn.style.background = '';
+    }
   }
 
   consumePause(): boolean {

@@ -99,6 +99,42 @@ html, body {
 
 .hidden { display: none !important; }
 
+/* --- skill button (build system) --- */
+#skill-btn {
+  position: absolute;
+  right: calc(116px + var(--safe-right));
+  bottom: calc(28px + var(--safe-bottom));
+  width: 64px; height: 64px; border-radius: 50%;
+  font-size: 26px;
+  border: 2px solid rgba(126,200,255,0.5);
+  background: rgba(255,255,255,0.12);
+  color: var(--text);
+  pointer-events: auto;
+  transition: transform 0.08s ease, background 0.08s ease, opacity 0.2s;
+}
+#skill-btn.pressed { transform: scale(0.86); background: rgba(126,200,255,0.5); }
+#skill-btn.cooldown { opacity: 0.45; }
+#skill-btn.no-skill { display: none !important; }
+
+/* --- build chips (HUD, under the bars) --- */
+.hud-chips { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; max-width: 230px; }
+.hud-chip {
+  font-size: 13px; line-height: 1; padding: 3px 5px; border-radius: 8px;
+  background: rgba(0,0,0,0.28); border: 1px solid rgba(255,255,255,0.18);
+}
+.hud-chip .lv { font-size: 9px; opacity: 0.8; margin-left: 2px; }
+
+/* --- upgrade card tags & badges --- */
+.upgrade-card.tag-zen { border-color: rgba(157,255,200,0.55); }
+.upgrade-card.tag-dash { border-color: rgba(126,200,255,0.55); }
+.upgrade-card.tag-harvest { border-color: rgba(255,195,110,0.55); }
+.upgrade-card.tag-vitality { border-color: rgba(255,138,160,0.55); }
+.card-badge {
+  display: inline-block; margin-top: 8px; font-size: 10px; font-weight: 800;
+  letter-spacing: 0.08em; padding: 2px 8px; border-radius: 8px;
+  background: rgba(255,226,138,0.18); color: #ffe28a; border: 1px solid rgba(255,226,138,0.4);
+}
+
 /* ---------- UI root & generic ---------- */
 #ui-root { position: absolute; inset: 0; z-index: 10; pointer-events: none; }
 /* NOTE: exclude .hud — it is a fullscreen layer that must stay click-through,

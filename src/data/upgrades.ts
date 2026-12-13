@@ -1,8 +1,18 @@
-/** Upgrade definitions (run-scoped, chosen on level-up). */
+/**
+ * Upgrade definitions (run-scoped, chosen on level-up).
+ * Build system v2 (docs/BUILD_SYSTEM.md): upgrades have kinds & archetype
+ * tags; 'mechanic' upgrades flip rule flags read by Game/Capybara/Enemy.
+ */
+
+export type UpgradeKind = 'stat' | 'mechanic' | 'skill';
+export type Tag = 'zen' | 'dash' | 'harvest' | 'vitality';
 
 export interface UpgradeDef {
   id: string;
   icon: string;
+  kind: UpgradeKind;
+  tag: Tag;
+  maxStacks: number;
   apply: (stats: MutableStats) => void;
 }
 
@@ -20,20 +30,31 @@ export interface MutableStats {
   fruitValue: number;
   contactInvuln: number;
   regenRate: number; // HP per second
+  // --- mechanical flags (read by Game/Capybara/Enemy systems) ---
+  thorns: number; // fraction of contact damage reflected back (0..1)
+  secondWind: boolean; // once per wave: lethal hit -> 30 HP + invuln
+  auraStun: number; // seconds of stun applied to flyers by the aura pulse
+  luckyChance: number; // chance of x3 fruit loot on pickup (0..1)
 }
 
 export const UPGRADES: UpgradeDef[] = [
-  { id: 'auraRadius', icon: '🌀', apply: (s) => { s.auraRadius *= 1.22; } },
-  { id: 'auraDamage', icon: '💪', apply: (s) => { s.auraDamage *= 1.3; } },
-  { id: 'auraSpeed', icon: '⚡', apply: (s) => { s.auraCooldown *= 0.85; } },
-  { id: 'moveSpeed', icon: '🐾', apply: (s) => { s.speed *= 1.1; } },
-  { id: 'dashCd', icon: '💨', apply: (s) => { s.dashCooldown *= 0.8; } },
-  { id: 'dashDamage', icon: '💥', apply: (s) => { s.dashDamage *= 1.35; } },
-  { id: 'dashRange', icon: '🚀', apply: (s) => { s.dashRange *= 1.25; } },
-  { id: 'magnet', icon: '🧲', apply: (s) => { s.magnetRadius *= 1.4; } },
-  { id: 'maxHp', icon: '🛡️', apply: (s) => { s.maxHp += 25; } },
-  { id: 'fruitValue', icon: '🍊', apply: (s) => { s.fruitValue += 1; } },
-  { id: 'regen', icon: '🍃', apply: (s) => { s.regenRate += 0.25; } },
+  // --- stat upgrades (tagged, stack-capped) ---
+  { id: 'auraRadius', icon: '🌀', kind: 'stat', tag: 'zen', maxStacks: 4, apply: (s) => { s.auraRadius *= 1.22; } },
+  { id: 'auraDamage', icon: '💪', kind: 'stat', tag: 'zen', maxStacks: 4, apply: (s) => { s.auraDamage *= 1.3; } },
+  { id: 'auraSpeed', icon: '⚡', kind: 'stat', tag: 'zen', maxStacks: 4, apply: (s) => { s.auraCooldown *= 0.88; } },
+  { id: 'moveSpeed', icon: '🐾', kind: 'stat', tag: 'dash', maxStacks: 4, apply: (s) => { s.speed *= 1.1; } },
+  { id: 'dashCd', icon: '💨', kind: 'stat', tag: 'dash', maxStacks: 4, apply: (s) => { s.dashCooldown *= 0.8; } },
+  { id: 'dashDamage', icon: '💥', kind: 'stat', tag: 'dash', maxStacks: 4, apply: (s) => { s.dashDamage *= 1.35; } },
+  { id: 'dashRange', icon: '🚀', kind: 'stat', tag: 'dash', maxStacks: 4, apply: (s) => { s.dashRange *= 1.25; } },
+  { id: 'magnet', icon: '🧲', kind: 'stat', tag: 'harvest', maxStacks: 4, apply: (s) => { s.magnetRadius *= 1.4; } },
+  { id: 'fruitValue', icon: '🍊', kind: 'stat', tag: 'harvest', maxStacks: 4, apply: (s) => { s.fruitValue += 1; } },
+  { id: 'maxHp', icon: '🛡️', kind: 'stat', tag: 'vitality', maxStacks: 4, apply: (s) => { s.maxHp += 25; } },
+  { id: 'regen', icon: '🍃', kind: 'stat', tag: 'vitality', maxStacks: 4, apply: (s) => { s.regenRate += 0.25; } },
+  // --- mechanical upgrades (unique per run, change the rules) ---
+  { id: 'thorns', icon: '🌵', kind: 'mechanic', tag: 'zen', maxStacks: 1, apply: (s) => { s.thorns = 0.5; } },
+  { id: 'secondWind', icon: '💗', kind: 'mechanic', tag: 'vitality', maxStacks: 1, apply: (s) => { s.secondWind = true; } },
+  { id: 'staticField', icon: '⚡', kind: 'mechanic', tag: 'zen', maxStacks: 1, apply: (s) => { s.auraStun = 0.8; } },
+  { id: 'luckyOrange', icon: '🍀', kind: 'mechanic', tag: 'harvest', maxStacks: 1, apply: (s) => { s.luckyChance = 0.12; } },
 ];
 
 export function upgradeById(id: string): UpgradeDef {
