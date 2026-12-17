@@ -1,6 +1,6 @@
 import type { Game } from '../Game';
 import { PERKS, SKINS, UPGRADES, type UpgradeDef } from '../data/upgrades';
-import { SKILLS, type SkillKind } from '../data/skills';
+import { SKILLS, skillById, draftSkillPool, type SkillKind } from '../data/skills';
 import { getLang, onLangChange, setLang, t } from './i18n';
 
 interface RunSummary {
@@ -211,7 +211,8 @@ export class UiManager {
 
   /** Level-3 skill draft: pick one of three starting skills (blocking modal). */
   showSkillPick(): void {
-    const cards = SKILLS.map((s) => `
+    const pool = draftSkillPool(this.game.save.ownedSkills);
+    const cards = pool.map((s) => `
         <div class="upgrade-card tag-${s.tag}" data-skill="${s.id}">
           <span class="icon">${s.icon}</span>
           <div class="name">${t(`skill_${s.id}_name`)}</div>
@@ -496,6 +497,16 @@ export class UiManager {
           <div class="price ${owned ? 'free' : ''}">${owned ? t('skin_owned') : `${p.price} 🍊`}</div>
         </div>`;
     }).join('');
+    const skillCards = SKILLS.filter((s) => s.shop).map((s) => {
+      const owned = save.ownedSkills.includes(s.id);
+      return `
+        <div class="skin-card ${owned ? 'equipped' : 'locked'}" data-skillbuy="${s.id}">
+          <span class="preview">${s.icon}</span>
+          <div class="name">${t(`skill_${s.id}_name`)}</div>
+          <div class="desc" style="font-size:11px;color:var(--text-dim);margin-top:4px">${t(`skill_${s.id}_desc`)}</div>
+          <div class="price ${owned ? 'free' : ''}">${owned ? t('skin_owned') : `${s.shop} 🍊`}</div>
+        </div>`;
+    }).join('');
     const el = this.makeOverlay(`
       <div class="panel modal">
         <h2 data-k="skins_title"></h2>
@@ -503,6 +514,8 @@ export class UiManager {
         <div class="skin-grid">${skinCards}</div>
         <h2 style="margin-top:18px" data-k="perks_title"></h2>
         <div class="skin-grid">${perkCards}</div>
+        <h2 style="margin-top:18px" data-k="shop_skills"></h2>
+        <div class="skin-grid">${skillCards}</div>
         <div class="btn-row"><button class="btn" data-act="close" data-k="close"></button></div>
       </div>
     `);
@@ -511,6 +524,9 @@ export class UiManager {
     });
     el.querySelectorAll<HTMLElement>('[data-perk]').forEach((c) => {
       c.addEventListener('click', () => { this.game.handlePerkClick(c.dataset.perk!); });
+    });
+    el.querySelectorAll<HTMLElement>('[data-skillbuy]').forEach((c) => {
+      c.addEventListener('click', () => { this.game.buySkill(c.dataset.skillbuy as SkillKind); });
     });
     el.querySelector('[data-act="close"]')?.addEventListener('click', () => {
       this.game.uiClick();
@@ -521,9 +537,21 @@ export class UiManager {
   }
 
   showPause(): void {
+    // Build recap: what this run's build looks like right now.
+    const g = this.game;
+    const chips: string[] = [];
+    for (const [id, n] of Object.entries(g.upgradeLevels)) {
+      if (id.startsWith('skill:')) continue;
+      const def = UPGRADES.find((u) => u.id === id);
+      if (def) chips.push(`<span class="hud-chip" title="${t(`up_${id}_name`)}">${def.icon}${n > 1 ? `<span class="lv">Lv${n}</span>` : ''}</span>`);
+    }
+    if (g.runSkill) {
+      chips.push(`<span class="hud-chip" title="${t(`skill_${g.runSkill}_name`)}">${skillById(g.runSkill).icon}<span class="lv">Lv${g.skillLevel}</span></span>`);
+    }
     const el = this.makeOverlay(`
       <div class="panel modal" style="max-width:380px">
         <h2 data-k="pause_title"></h2>
+        ${chips.length ? `<div class="upgrade-sub" data-k="pause_build"></div><div class="hud-chips" style="justify-content:center;max-width:none">${chips.join('')}</div>` : ''}
         <div class="btn-row" style="flex-direction:column;align-items:stretch">
           <button class="btn" data-act="resume" data-k="pause_resume"></button>
           <button class="btn secondary" data-act="restart" data-k="pause_restart"></button>

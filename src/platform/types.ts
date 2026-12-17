@@ -19,6 +19,7 @@ export interface SaveData {
   ownedSkins: string[];
   equippedSkin: string;
   ownedPerks: string[];
+  ownedSkills: string[]; // shop-unlocked skills (shield/breath/...)
   seenHints: string[];
   settings: SaveSettings;
 }
@@ -34,6 +35,7 @@ export const DEFAULT_SAVE: SaveData = {
   seenHints: [],
   equippedSkin: 'classic',
   ownedPerks: [],
+  ownedSkills: [],
   settings: { lang: 'ru', sfx: true, music: true, haptics: true },
 };
 

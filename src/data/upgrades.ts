@@ -35,6 +35,12 @@ export interface MutableStats {
   secondWind: boolean; // once per wave: lethal hit -> 30 HP + invuln
   auraStun: number; // seconds of stun applied to flyers by the aura pulse
   luckyChance: number; // chance of x3 fruit loot on pickup (0..1)
+  // --- P1 mechanic flags ---
+  melonLove: boolean; // melons spawn more often and give +2 fruit
+  zenMaestro: boolean; // harmony gain +30%; zenBurst heals 30 in R18
+  pawVortex: boolean; // dash knockback 6 on rammed enemies
+  totemBreaker: boolean; // damage to chaos totems x1.5 (dash & aura)
+  sharpEye: boolean; // XP gain +15%
 }
 
 export const UPGRADES: UpgradeDef[] = [
@@ -55,6 +61,13 @@ export const UPGRADES: UpgradeDef[] = [
   { id: 'secondWind', icon: '💗', kind: 'mechanic', tag: 'vitality', maxStacks: 1, apply: (s) => { s.secondWind = true; } },
   { id: 'staticField', icon: '⚡', kind: 'mechanic', tag: 'zen', maxStacks: 1, apply: (s) => { s.auraStun = 0.8; } },
   { id: 'luckyOrange', icon: '🍀', kind: 'mechanic', tag: 'harvest', maxStacks: 1, apply: (s) => { s.luckyChance = 0.12; } },
+  // --- P1 mechanics (docs/BUILD_SYSTEM.md §4) ---
+  { id: 'thickSkin', icon: '🛡️', kind: 'mechanic', tag: 'vitality', maxStacks: 1, apply: (s) => { s.contactInvuln = 1.2; } },
+  { id: 'melonLove', icon: '🍉', kind: 'mechanic', tag: 'harvest', maxStacks: 1, apply: (s) => { s.melonLove = true; } },
+  { id: 'zenMaestro', icon: '☯', kind: 'mechanic', tag: 'zen', maxStacks: 1, apply: (s) => { s.zenMaestro = true; } },
+  { id: 'pawVortex', icon: '🌪️', kind: 'mechanic', tag: 'dash', maxStacks: 1, apply: (s) => { s.pawVortex = true; } },
+  { id: 'totemBreaker', icon: '🗼', kind: 'mechanic', tag: 'dash', maxStacks: 1, apply: (s) => { s.totemBreaker = true; } },
+  { id: 'sharpEye', icon: '👁️', kind: 'mechanic', tag: 'harvest', maxStacks: 1, apply: (s) => { s.sharpEye = true; } },
 ];
 
 export function upgradeById(id: string): UpgradeDef {

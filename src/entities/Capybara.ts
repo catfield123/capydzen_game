@@ -29,6 +29,11 @@ export interface CapybaraStats {
   secondWind: boolean;
   auraStun: number;
   luckyChance: number;
+  melonLove: boolean;
+  zenMaestro: boolean;
+  pawVortex: boolean;
+  totemBreaker: boolean;
+  sharpEye: boolean;
 }
 
 export const BASE_STATS: CapybaraStats = {
@@ -49,6 +54,11 @@ export const BASE_STATS: CapybaraStats = {
   secondWind: false,
   auraStun: 0,
   luckyChance: 0,
+  melonLove: false,
+  zenMaestro: false,
+  pawVortex: false,
+  totemBreaker: false,
+  sharpEye: false,
 };
 
 /**
@@ -76,6 +86,8 @@ export class Capybara {
   secondWindUsed = false;
   /** Set for one frame when Second Wind triggers (Game reads + clears). */
   secondWindTriggered = false;
+  /** Mud Shield: 0..0.7 damage reduction while active (set by Game). */
+  damageReduce = 0;
 
   private walkPhase = 0;
   private squash = 0;       // >0 squashed, <0 stretched
@@ -124,6 +136,8 @@ export class Capybara {
 
   takeHit(dmg: number, fromDir?: THREE.Vector3): boolean {
     if (this.invulnerable) return false;
+    // Mud Shield (skill): flat damage reduction while active.
+    dmg *= 1 - this.damageReduce;
     // Second Wind: one free save per wave — survive a lethal hit at 30 HP.
     if (this.stats.secondWind && !this.secondWindUsed && this.hp - dmg <= 0) {
       this.secondWindUsed = true;

@@ -127,6 +127,7 @@ export class Game {
     auraRadius: 4.2, auraDamage: 12, auraCooldown: 1.15, fruitValue: 1, contactInvuln: 0.6, regenRate: 0,
     dashDamage: 30, dashRange: 1,
     thorns: 0, secondWind: false, auraStun: 0, luckyChance: 0,
+    melonLove: false, zenMaestro: false, pawVortex: false, totemBreaker: false, sharpEye: false,
   };
   private regenAccum = 0;
 
@@ -144,6 +145,10 @@ export class Game {
     life: number; slow: number; burn: number;
   }[] = [];
   private puddleDash: { t: number; dur: number; from: THREE.Vector3; to: THREE.Vector3; level: number } | null = null;
+  // P1 skills: Mud Shield & Big Breath.
+  shieldTimer = 0;
+  breathTimer = 0;
+  private shieldMesh: THREE.Mesh | null = null;
 
   // spawner
   private waveBudget = 0;
@@ -456,6 +461,7 @@ export class Game {
       auraRadius: 4.2, auraDamage: 12, auraCooldown: 1.15, fruitValue: 1, contactInvuln: 0.6, regenRate: 0,
       dashDamage: 30, dashRange: 1,
       thorns: 0, secondWind: false, auraStun: 0, luckyChance: 0,
+      melonLove: false, zenMaestro: false, pawVortex: false, totemBreaker: false, sharpEye: false,
     };
     for (const perk of PERKS) {
       if (this.save.ownedPerks.includes(perk.id)) perk.apply(s as MutableStats);
@@ -735,6 +741,23 @@ export class Game {
     }
     void this.persist();
     this.ui.showSkins();
+  }
+
+  /** Shop: unlock a skill into the draft pool (meta oranges). */
+  buySkill(id: SkillKind): void {
+    const def = skillById(id);
+    if (!def.shop || this.save.ownedSkills.includes(id)) return;
+    if (this.save.oranges < def.shop) {
+      this.toast(t('shop_need_oranges'));
+      this.sfx.error();
+      return;
+    }
+    this.save.oranges -= def.shop;
+    this.save.ownedSkills.push(id);
+    void this.persist();
+    this.sfx.buy();
+    this.platform.hapticNotify('success');
+    this.toast(`${def.icon} ${t(`skill_${id}_name`)}`);
   }
 
   handlePerkClick(id: string): void {
@@ -1099,6 +1122,8 @@ export class Game {
   /** Aura/dash damage applied to a chaos totem. */
   private damageTower(t: Tower, dmg: number): void {
     if (!t.alive) return;
+    // Totem Breaker mechanic: x1.5 damage to chaos totems.
+    if (this.stats.totemBreaker) dmg *= 1.5;
     const dead = t.takeDamage(dmg);
     this.particles.burst(t.pos.clone().setY(1.6), {
       count: Math.round(6 * this.particleScale), color: 0xff5a7a, speed: 4, up: 2, size: 0.35, life: 0.35,
@@ -1295,7 +1320,8 @@ export class Game {
   }
 
   private spawnFruit(): void {
-    const kind: PickupKind = Math.random() < (this.eventWave === 'festival' ? 0.3 : 0.18) ? 'melon' : 'orange';
+    const melonChance = this.stats.melonLove ? 0.3 : (this.eventWave === 'festival' ? 0.3 : 0.18);
+    const kind: PickupKind = Math.random() < melonChance ? 'melon' : 'orange';
     this.spawnPickup(kind, this.randomFieldPos());
   }
 
@@ -1672,7 +1698,7 @@ export class Game {
     const capy = this.capybara;
     if (!capy) return;
     this.harmony = 0;
-    const R = 15;
+    const R = this.stats.zenMaestro ? 18 : 15;
     this.spawnRing(capy.pos, R, 0.55, 0xffe28a, 0.8);
     this.spawnRing(capy.pos, R * 0.7, 0.4, 0xffffff, 0.6);
     this.screenFx.flash('#fffbe8', 0.6, 300);
@@ -1683,7 +1709,7 @@ export class Game {
     this.platform.haptic('heavy');
     this.platform.hapticNotify('success');
     this.ui.showBanner(t('banner_zenburst'));
-    capy.heal(15);
+    capy.heal(this.stats.zenMaestro ? 30 : 15);
     this.particles.burst(capy.pos.clone().setY(1), {
       count: Math.round(50 * this.particleScale), color: 0xffe28a, color2: 0x9dffc8,
       speed: 12, up: 6, size: 0.6, life: 1, gravity: -6,
@@ -1714,6 +1740,8 @@ export class Game {
     this.input.setSkillCooldown(1);
     if (this.runSkill === 'zenwave') this.castZenWave(this.skillLevel);
     else if (this.runSkill === 'vortex') this.castVortex(this.skillLevel);
+    else if (this.runSkill === 'shield') this.castShield(this.skillLevel);
+    else if (this.runSkill === 'breath') this.castBreath(this.skillLevel);
     else this.castPuddle(this.skillLevel);
     this.platform.haptic('medium');
   }
@@ -1807,6 +1835,36 @@ export class Game {
     });
   }
 
+  /** Грязевой щит: 3s of -70% damage; contact attackers eat 60% back. */
+  private castShield(level: number): void {
+    const capy = this.capybara!;
+    this.shieldTimer = 3;
+    this.spawnRing(capy.pos, 2.2, 0.4, 0x7ec8ff, 0.7);
+    this.sfx.pulse();
+    this.floatText.spawn(capy.pos.clone().setY(2), '🛡️', '#7ec8ff', 1.2);
+    void level;
+  }
+
+  /** Большой вдох: 1.2s invuln + reverse magnet + double harmony window. */
+  private castBreath(level: number): void {
+    const capy = this.capybara!;
+    this.breathTimer = 1.2;
+    capy.invulnTimer = Math.max(capy.invulnTimer, 1.2);
+    this.spawnRing(capy.pos, 8, 0.5, 0x9dffc8, 0.6);
+    this.sfx.zenBurst();
+    this.floatText.spawn(capy.pos.clone().setY(2.2), '🌬️', '#9dffc8', 1.2);
+    void level;
+  }
+
+  private ensureShieldMesh(): void {
+    if (this.shieldMesh) return;
+    this.shieldMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0x7ec8ff, transparent: true, opacity: 0.22, depthWrite: false }),
+    );
+    this.scene.add(this.shieldMesh);
+  }
+
   private spawnPuddle(pos: THREE.Vector3, level: number): void {
     const r = level >= 3 ? 3.5 : 3;
     const mesh = new THREE.Mesh(
@@ -1824,10 +1882,37 @@ export class Game {
     this.vortices.length = 0;
     for (const p of this.puddles) this.scene.remove(p.mesh);
     this.puddles.length = 0;
+    this.shieldTimer = 0;
+    this.breathTimer = 0;
+    if (this.shieldMesh) this.shieldMesh.visible = false;
   }
 
   private updateSkills(dt: number): void {
     this.skillCdTimer = Math.max(0, this.skillCdTimer - dt);
+    // Shield / breath windows.
+    this.shieldTimer = Math.max(0, this.shieldTimer - dt);
+    const breathWas = this.breathTimer > 0;
+    this.breathTimer = Math.max(0, this.breathTimer - dt);
+    if (this.shieldTimer > 0 && this.capybara) {
+      this.ensureShieldMesh();
+      this.shieldMesh!.visible = true;
+      this.shieldMesh!.position.copy(this.capybara.pos).setY(1.1);
+      this.shieldMesh!.scale.setScalar(1.6 + Math.sin(this.shieldTimer * 10) * 0.06);
+    } else if (this.shieldMesh) {
+      this.shieldMesh.visible = false;
+    }
+    // Big Breath: reverse magnet — the wave walks into your aura.
+    if (breathWas && this.capybara) {
+      for (const e of [...this.enemies]) {
+        const dx = this.capybara.pos.x - e.pos.x;
+        const dz = this.capybara.pos.z - e.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.5) {
+          e.pos.x += (dx / d) * 4 * dt;
+          e.pos.z += (dz / d) * 4 * dt;
+        }
+      }
+    }
     // Boomerang vortices.
     for (let i = this.vortices.length - 1; i >= 0; i--) {
       const v = this.vortices[i];
@@ -1975,6 +2060,10 @@ export class Game {
       // Thorns mechanic: reflect a fraction of landed contact damage.
       if (hit && capy.stats.thorns > 0 && e.alive) {
         this.damageEnemy(e, baseDmg * capy.stats.thorns, dir.clone().negate());
+      }
+      // Mud Shield: the attacker eats 60% of its own hit while the shield holds.
+      if (hit && this.shieldTimer > 0 && e.alive) {
+        this.damageEnemy(e, baseDmg * 0.6, dir.clone().negate());
       }
       if (hit && isLeech) {
         const drained = Math.min(wasHp - capy.hp, wasHp);
@@ -2127,6 +2216,8 @@ export class Game {
         this.floatText.spawn(capy.pos.clone().setY(2.2), '💗', '#ff9ab0', 1.4);
       }
 
+      // Mud Shield window: flat damage reduction (Capybara.takeHit).
+      capy.damageReduce = this.shieldTimer > 0 ? 0.7 : 0;
       // Puddle-slide dash (skill: ice road): scripted lerp, invulnerable mid-slide.
       if (this.puddleDash) {
         const pd = this.puddleDash;
@@ -2167,6 +2258,8 @@ export class Game {
               continue;
             }
             this.damageEnemy(e, capy.stats.dashDamage, capy.dashDir);
+            // Paw Vortex mechanic: rammed enemies get knocked flying.
+            if (this.stats.pawVortex && e.alive) e.kb.addScaledVector(capy.dashDir, 6);
             this.time.hitStop(0.03);
             this.rig.addTrauma(0.2);
           }
@@ -2302,7 +2395,7 @@ export class Game {
   private collectPickup(p: Pickup): void {
     const capy = this.capybara!;
     if (p.kind === 'xp') {
-      this.xp += p.def.value;
+      this.xp += p.def.value * (this.stats.sharpEye ? 1.15 : 1);
       this.particles.burst(p.pos.clone(), { count: 4, color: 0xb8ff5e, speed: 2.5, up: 1.5, size: 0.3, life: 0.3, gravity: -2 });
       this.checkLevelUp();
       return;
@@ -2313,9 +2406,11 @@ export class Game {
     const lucky = this.stats.luckyChance > 0 && Math.random() < this.stats.luckyChance;
     // Festival event: every fruit is worth double.
     const fest = this.eventWave === 'festival';
-    const fruitValue = p.def.value * (lucky ? 3 : 1) * (fest ? 2 : 1);
+    let fruitValue = p.def.value * (lucky ? 3 : 1) * (fest ? 2 : 1);
+    // Melon Love mechanic: melons are worth +2 extra fruit.
+    if (p.kind === 'melon' && this.stats.melonLove) fruitValue += 2;
     this.runOranges += fruitValue;
-    this.harmony = Math.min(100, this.harmony + p.def.harmony);
+    this.harmony = Math.min(100, this.harmony + p.def.harmony * (this.stats.zenMaestro ? 1.3 : 1) * (this.breathTimer > 0 ? 2 : 1));
     capy.heal(p.def.heal);
     this.addScore(10 * this.stats.fruitValue * p.def.value * (fest ? 2 : 1));
     this.particles.burst(p.pos.clone(), {
