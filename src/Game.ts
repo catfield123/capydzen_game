@@ -1070,6 +1070,9 @@ export class Game {
     if (!capy) return;
     this.queueHint('tower');
     const hpScale = 1 + Math.max(0, this.wave - 1) * 0.18;
+    // M1 1.4: wave 1 is the totem spotlight — soften the first totem by 20%
+    // so the round fits in ~25s at average skill.
+    const wave1Soft = this.wave === 1 ? 0.8 : 1;
     const t = this.acquireTower();
     // Towers stand between the player and the chaos: mid-field ring.
     let pos = this.randomFieldPos();
@@ -1078,7 +1081,7 @@ export class Game {
       if (d > 9 && d < this.arenaRadius() - 8) break;
       pos = this.randomFieldPos();
     }
-    t.spawn(pos, hpScale);
+    t.spawn(pos, hpScale * wave1Soft);
     t.onFire = (p, d) => this.fireTowerBolt(p, d);
     this.towers.push(t);
     this.particles.burst(pos.clone().setY(1.2), {
@@ -1506,11 +1509,11 @@ export class Game {
       }
       hitAny = true;
     }
-    // The aura also swats enemy feathers out of the air — a reason to stand
-    // your ground and let the pulse ring expand.
+    // The aura also swats hostile projectiles out of the air — goose feathers,
+    // duck quacks AND tower bolts (M1 1.3): standing in your own aura is a
+    // reason to stand your ground, and the pulse ring becomes a shield.
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i];
-      if (s.kind !== 'feather') continue;
       const d = Math.hypot(s.pos.x - capy.pos.x, s.pos.z - capy.pos.z);
       if (d > r + 0.4) continue;
       s.alive = false;
@@ -1518,7 +1521,9 @@ export class Game {
       this.shots.splice(i, 1);
       this.shotPool.push(s);
       this.particles.burst(s.pos.clone(), {
-        count: Math.round(4 * this.particleScale), color: 0xf0ede2, speed: 3, up: 1.5, size: 0.3, life: 0.3, gravity: -2,
+        count: Math.round(4 * this.particleScale),
+        color: s.kind === 'bolt' ? 0xff5a7a : s.kind === 'quack' ? 0x9ad7f0 : 0xf0ede2,
+        speed: 3, up: 1.5, size: 0.3, life: 0.3, gravity: -2,
       });
     }
 
