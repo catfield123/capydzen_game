@@ -18,7 +18,7 @@ const ru: Dict = {
   'hud_wave': 'ВОЛНА {n}',
   'hud_wavename': 'Волна {n}',
   'phase_intro': 'ЗНАКОМСТВО',
-  'phase_chill': 'ДИТЯ',
+  'phase_chill': 'ПЕРЕДЫШКА',
   'phase_warning': 'ХАОС…',
   'phase_wave': 'ХАОС',
   'phase_chase': 'ПОГОНЯ!',
