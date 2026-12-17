@@ -11,6 +11,7 @@ function merge(base: SaveData, patch: Partial<SaveData> | null): SaveData {
     ownedSkins: Array.isArray(patch.ownedSkins) ? patch.ownedSkins : base.ownedSkins,
     ownedPerks: Array.isArray(patch.ownedPerks) ? patch.ownedPerks : base.ownedPerks,
     ownedSkills: Array.isArray(patch.ownedSkills) ? patch.ownedSkills : base.ownedSkills,
+    dailyBest: patch.dailyBest && typeof patch.dailyBest === 'object' ? { ...base.dailyBest, ...patch.dailyBest } : base.dailyBest,
     seenHints: Array.isArray(patch.seenHints) ? patch.seenHints : base.seenHints,
   };
 }

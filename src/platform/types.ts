@@ -20,6 +20,7 @@ export interface SaveData {
   equippedSkin: string;
   ownedPerks: string[];
   ownedSkills: string[]; // shop-unlocked skills (shield/breath/...)
+  dailyBest: Record<string, number>; // daily challenge best score per local date
   seenHints: string[];
   settings: SaveSettings;
 }
@@ -36,6 +37,7 @@ export const DEFAULT_SAVE: SaveData = {
   equippedSkin: 'classic',
   ownedPerks: [],
   ownedSkills: [],
+  dailyBest: {},
   settings: { lang: 'ru', sfx: true, music: true, haptics: true },
 };
 

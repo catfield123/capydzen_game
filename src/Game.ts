@@ -3,6 +3,7 @@ import { Sfx } from './audio/Sfx';
 import { Music } from './audio/Music';
 import { PERKS, SKINS, UPGRADES, upgradeById, type MutableStats, type Tag, type UpgradeDef } from './data/upgrades';
 import { skillById, skillCd, type SkillKind } from './data/skills';
+import { hashString, mulberry32, todayKey } from './core/rng';
 import { CameraRig } from './core/CameraRig';
 import { EventBus } from './core/EventBus';
 import { Input } from './core/Input';
@@ -156,6 +157,10 @@ export class Game {
   eventWave: EventType | null = null;
   private pendingEvent: EventType | null = null;
   private eventCount = 0; // rotation index of fired events (skips croc-chase waves)
+  // ---- daily challenge (2.3): seeded RNG from the local date ----
+  dailyMode = false;
+  dailyNewRecord = false;
+  private rng: (() => number) | null = null;
   private waveSpawned = 0;
   private tutorialHold = false;
   private hintHold = false;
@@ -405,7 +410,11 @@ export class Game {
 
   // ================= run lifecycle =================
 
-  startRun(): void {
+  startRun(daily = false): void {
+    // Daily challenge (2.3): everyone gets the same drafts/waves per day.
+    this.dailyMode = daily;
+    this.dailyNewRecord = false;
+    this.rng = daily ? mulberry32(hashString(todayKey())) : null;
     this.ui.hideOverlay();
     this.ui.hideMenu();
     // Remove the previous run's capybara FIRST, then clear the field, so no
@@ -629,7 +638,7 @@ export class Game {
     const picks: UpgradeDef[] = [];
     const draw = (src: UpgradeDef[]): UpgradeDef | null => {
       if (!src.length) return null;
-      const i = Math.floor(Math.random() * src.length);
+      const i = Math.floor(this.rand() * src.length);
       const u = src.splice(i, 1)[0];
       const gi = pool.indexOf(u);
       if (gi >= 0) pool.splice(gi, 1);
@@ -638,17 +647,17 @@ export class Game {
     };
     const fill = (): void => { while (picks.length < 3 && pool.length) draw(pool); };
 
-    const r = Math.random();
+    const r = this.rand();
     const tags: Tag[] = ['zen', 'dash', 'harvest', 'vitality'];
     if (r < 0.6) {
-      const main = tags[Math.floor(Math.random() * tags.length)];
+      const main = tags[Math.floor(this.rand() * tags.length)];
       let guard = 0;
       while (picks.length < 2 && guard++ < 24) {
         if (!draw(pool.filter((u) => u.tag === main))) break;
       }
       fill();
     } else if (r < 0.85) {
-      const order = [...tags].sort(() => Math.random() - 0.5);
+      const order = [...tags].sort(() => this.rand() - 0.5);
       for (const tag of order) {
         if (picks.length >= 3) break;
         draw(pool.filter((u) => u.tag === tag));
@@ -664,7 +673,7 @@ export class Game {
         (u) => u.kind === 'mechanic' && (this.upgradeLevels[u.id] ?? 0) < u.maxStacks && !picks.includes(u),
       );
       if (mechPool.length) {
-        const m = mechPool[Math.floor(Math.random() * mechPool.length)];
+        const m = mechPool[Math.floor(this.rand() * mechPool.length)];
         picks[picks.length - 1] = m;
       }
     }
@@ -672,7 +681,7 @@ export class Game {
 
     // Skill level-up card injection.
     const skillCard = this.makeSkillCard();
-    if (skillCard && (this.level === 5 || this.level === 7 || Math.random() < 0.25)) {
+    if (skillCard && (this.level === 5 || this.level === 7 || this.rand() < 0.25)) {
       const statSlot = picks.findIndex((u) => u.kind !== 'skill');
       picks[statSlot >= 0 ? statSlot : 0] = skillCard;
     }
@@ -741,6 +750,24 @@ export class Game {
     }
     void this.persist();
     this.ui.showSkins();
+  }
+
+  /** Re-seed the daily RNG (deterministic drafts for tests/debug). */
+  seedDaily(): void {
+    this.rng = mulberry32(hashString(todayKey()));
+  }
+
+  private rand(): number {
+    return this.rng ? this.rng() : Math.random();
+  }
+
+  private recordDaily(): void {
+    const k = todayKey();
+    const prev = this.save.dailyBest[k] ?? 0;
+    if (this.score > prev) {
+      this.save.dailyBest[k] = this.score;
+      this.dailyNewRecord = true;
+    }
   }
 
   /** Shop: unlock a skill into the draft pool (meta oranges). */
@@ -1004,14 +1031,14 @@ export class Game {
       { type: 'hedgehog', w: w >= 5 ? 10 + Math.min(10, w - 4) : 0 },
     ];
     // 18% chance: an all-of-one-type squad (adds waves of variety).
-    if (w >= 4 && Math.random() < 0.18) {
+    if (w >= 4 && this.rand() < 0.18) {
       const squadPool = opts.filter((o) => o.w > 0);
       const total = squadPool.reduce((s, o) => s + o.w, 0);
-      let r = Math.random() * total;
+      let r = this.rand() * total;
       for (const o of squadPool) {
         r -= o.w;
         if (r <= 0) {
-          const n = 3 + Math.floor(Math.random() * 3);
+          const n = 3 + Math.floor(this.rand() * 3);
           for (let i = 1; i < n && this.waveSpawned + i < this.waveBudget; i++) this.spawnEnemy(o.type);
           this.waveSpawned += n - 1;
           return o.type;
@@ -1019,7 +1046,7 @@ export class Game {
       }
     }
     const total = opts.reduce((s, o) => s + o.w, 0);
-    let r = Math.random() * total;
+    let r = this.rand() * total;
     for (const o of opts) {
       r -= o.w;
       if (r <= 0) return o.type;
@@ -2108,6 +2135,7 @@ export class Game {
     if (this.runTime > this.save.bestTime) this.save.bestTime = this.runTime;
     if (this.wave > this.save.bestWave) this.save.bestWave = this.wave;
     this.save.oranges += this.runOranges;
+    if (this.dailyMode) this.recordDaily();
     void this.persist();
     this.ui.showGameOver({
       score: this.score,
@@ -2118,6 +2146,9 @@ export class Game {
       maxCombo: this.maxCombo,
       newRecord,
       orangesEarned: this.runOranges,
+      daily: this.dailyMode,
+      dailyBest: this.save.dailyBest[todayKey()] ?? this.score,
+      dailyNew: this.dailyNewRecord,
     });
   }
 

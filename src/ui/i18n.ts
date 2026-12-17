@@ -172,6 +172,9 @@ const ru: Dict = {
   'shop_skills': 'Навыки',
   'shop_need_oranges': 'Не хватает апельсинов 🍊',
   'pause_build': 'Твой билд',
+  'menu_daily': 'Ежедневный дзен',
+  'daily_new': '🏆 НОВЫЙ РЕКОРД ДНЯ!',
+  'daily_record': 'Рекорд дня: {n}',
 
   'skin_classic': 'Классика',
   'skin_orange': 'Апельсин на голове',
@@ -364,6 +367,9 @@ const en: Dict = {
   'shop_skills': 'Skills',
   'shop_need_oranges': 'Not enough oranges 🍊',
   'pause_build': 'Your build',
+  'menu_daily': 'Daily Zen',
+  'daily_new': '🏆 NEW DAILY RECORD!',
+  'daily_record': 'Daily best: {n}',
 
   'skin_classic': 'Classic',
   'skin_orange': 'Orange on Head',

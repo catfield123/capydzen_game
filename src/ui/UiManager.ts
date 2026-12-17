@@ -12,6 +12,9 @@ interface RunSummary {
   maxCombo: number;
   newRecord: boolean;
   orangesEarned: number;
+  daily?: boolean;
+  dailyBest?: number;
+  dailyNew?: boolean;
 }
 
 export interface HudSnapshot {
@@ -91,6 +94,7 @@ export class UiManager {
       <div class="menu-oranges" data-k-oranges></div>
       <div class="menu-buttons">
         <button class="btn big" data-act="play" data-k="play"></button>
+        <button class="btn secondary" data-act="daily" data-k="menu_daily"></button>
         <div class="row">
           <button class="btn secondary" data-act="skins" data-k="skins"></button>
           <button class="btn secondary" data-act="settings" data-k="settings"></button>
@@ -129,6 +133,7 @@ export class UiManager {
     });
     el.querySelector('[data-act="fs"]')?.addEventListener('click', () => { this.game.toggleFullscreen(); });
     el.querySelector('[data-act="play"]')?.addEventListener('click', () => { this.game.startRun(); });
+    el.querySelector('[data-act="daily"]')?.addEventListener('click', () => { this.game.startRun(true); });
     el.querySelector('[data-act="skins"]')?.addEventListener('click', () => { this.game.uiClick(); this.showSkins(); });
     el.querySelector('[data-act="settings"]')?.addEventListener('click', () => { this.game.uiClick(); this.showSettings(); });
     el.querySelector('[data-act="home"]')?.addEventListener('click', () => { this.game.uiClick(); this.game.platform.addToHomeScreen(); });
@@ -576,6 +581,7 @@ export class UiManager {
         <h2 data-k="go_title"></h2>
         <div class="upgrade-sub" data-k="go_subtitle" style="margin-bottom:8px"></div>
         ${sum.newRecord ? `<div class="go-newrecord" data-k="go_newrecord"></div>` : ''}
+        ${sum.daily ? `<div class="go-newrecord" style="${sum.dailyNew ? '' : 'opacity:0.75'}">${sum.dailyNew ? t('daily_new') : t('daily_record', { n: sum.dailyBest ?? sum.score })}</div>` : ''}
         <div class="go-score-final">${sum.score}</div>
         <div class="upgrade-sub" style="margin-bottom:2px" data-k="go_score"></div>
         <div class="go-stats">
