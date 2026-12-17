@@ -42,6 +42,25 @@ try {
   const playing = await page.evaluate(() => ({ state: window.__game.state, hud: !!document.querySelector('.hud') }));
   log('after-play', playing);
 
+  // Dismiss tutorial cards and mute hint cards — they freeze the sim by
+  // design, and every later smoke step assumes a live world.
+  for (let i = 0; i < 4; i++) {
+    await page.evaluate(() => document.querySelector('[data-act="next"]')?.click());
+    await page.waitForTimeout(120);
+  }
+  await page.evaluate(() => {
+    const g = window.__game;
+    for (const t of ['goose', 'mosquito', 'croc', 'snapper', 'wasp', 'leech', 'duck', 'hedgehog']) {
+      const id = 'enemy_' + t;
+      if (!g.save.seenHints.includes(id)) g.save.seenHints.push(id);
+    }
+    for (const id of ['tower', 'enemy_tower']) {
+      if (!g.save.seenHints.includes(id)) g.save.seenHints.push(id);
+    }
+    document.querySelector('[data-act="hintok"]')?.click();
+  });
+  await page.waitForTimeout(200);
+
   // --- move around with WASD ---
   await page.keyboard.down('w');
   await page.waitForTimeout(1200);

@@ -205,6 +205,7 @@ export class UiManager {
   }
 
   private chipsEl!: HTMLElement;
+  private lastHudMs = 0;
 
   /** Render the run's build as small icon chips under the HUD bars. */
   setBuildChips(chips: { icon: string; lv?: number }[]): void {
@@ -246,6 +247,10 @@ export class UiManager {
 
   updateHud(s: HudSnapshot, dashFraction: number): void {
     if (!this.hud) return;
+    // 10Hz throttle: every style/text write is a paint on mobile WebView.
+    const nowMs = performance.now();
+    if (nowMs - this.lastHudMs < 100) return;
+    this.lastHudMs = nowMs;
     const hpFrac = Math.max(0, s.hp / s.maxHp);
     this.hpFill.style.transform = `scaleX(${hpFrac})`;
     this.hpBar.classList.toggle('low', hpFrac < 0.32);

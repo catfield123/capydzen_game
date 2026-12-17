@@ -242,13 +242,18 @@ export class Input {
 
   setSkillCooldown(fraction: number): void {
     if (!this.skillBtn) return;
-    this.skillBtn.classList.toggle('cooldown', fraction > 0);
-    if (fraction > 0) {
-      this.skillBtn.style.background = `conic-gradient(rgba(126,200,255,0.45) ${fraction * 360}deg, rgba(255,255,255,0.10) 0deg)`;
+    const f = Math.round(fraction * 40) / 40;
+    if (f === this.skillCdWritten) return;
+    this.skillCdWritten = f;
+    this.skillBtn.classList.toggle('cooldown', f > 0);
+    if (f > 0) {
+      this.skillBtn.style.background = `conic-gradient(rgba(126,200,255,0.45) ${f * 360}deg, rgba(255,255,255,0.10) 0deg)`;
     } else {
       this.skillBtn.style.background = '';
     }
   }
+
+  private skillCdWritten = -1;
 
   consumePause(): boolean {
     const p = this.pauseQueued;
@@ -263,13 +268,19 @@ export class Input {
   }
 
   setDashCooldown(fraction: number): void {
-    this.dashBtn.classList.toggle('cooldown', fraction > 0);
-    if (fraction > 0) {
-      this.dashBtn.style.background = `conic-gradient(rgba(255,179,71,0.45) ${fraction * 360}deg, rgba(255,255,255,0.10) 0deg)`;
+    // Throttled: rewriting conic-gradient every frame forces a paint.
+    const f = Math.round(fraction * 40) / 40;
+    if (f === this.dashCdWritten) return;
+    this.dashCdWritten = f;
+    this.dashBtn.classList.toggle('cooldown', f > 0);
+    if (f > 0) {
+      this.dashBtn.style.background = `conic-gradient(rgba(255,179,71,0.45) ${f * 360}deg, rgba(255,255,255,0.10) 0deg)`;
     } else {
       this.dashBtn.style.background = '';
     }
   }
+
+  private dashCdWritten = -1;
 
   dispose(): void {
     window.removeEventListener('keydown', this.onKeyDown);

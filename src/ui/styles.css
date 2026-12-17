@@ -99,22 +99,28 @@ html, body {
 
 .hidden { display: none !important; }
 
-/* --- rain event overlay (2.1): CSS streaks + cool tint, no particle system --- */
+/* --- rain event overlay (2.1): compositor-only transform animation --- */
 #rain-fx {
   position: absolute; inset: 0; pointer-events: none; z-index: 4;
   opacity: 0; transition: opacity 0.8s ease;
-  background:
-    repeating-linear-gradient(12deg, rgba(190,220,255,0) 0px, rgba(190,220,255,0) 26px, rgba(190,220,255,0.26) 27px, rgba(190,220,255,0) 28px),
-    linear-gradient(rgba(40,70,110,0.15), rgba(30,55,90,0.22));
-  background-size: 90px 240px, 100% 100%;
+  overflow: hidden;
 }
-body.event-rain #rain-fx {
-  opacity: 1;
-  animation: rain-fall 0.45s linear infinite;
+#rain-fx::before {
+  content: '';
+  position: absolute; left: -30%; top: -140%; width: 160%; height: 380%;
+  background: repeating-linear-gradient(12deg, rgba(190,220,255,0) 0px, rgba(190,220,255,0) 26px, rgba(190,220,255,0.26) 27px, rgba(190,220,255,0) 28px);
+  will-change: transform;
 }
-@keyframes rain-fall {
-  from { background-position: 0 0, 0 0; }
-  to { background-position: -36px 240px, 0 0; }
+#rain-fx::after {
+  content: '';
+  position: absolute; inset: 0;
+  background: linear-gradient(rgba(40,70,110,0.15), rgba(30,55,90,0.22));
+}
+body.event-rain #rain-fx { opacity: 1; }
+body.event-rain #rain-fx::before { animation: rain-slide 0.45s linear infinite; }
+@keyframes rain-slide {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-36px, 240px, 0); }
 }
 
 /* --- skill button (build system) --- */

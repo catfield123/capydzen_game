@@ -146,6 +146,8 @@ export class Game {
     life: number; slow: number; burn: number;
   }[] = [];
   private puddleDash: { t: number; dur: number; from: THREE.Vector3; to: THREE.Vector3; level: number } | null = null;
+  private sepScratch = new THREE.Vector3(); // reused separation arg (no per-frame GC)
+  private barTimer = 0;
   // P1 skills: Mud Shield & Big Breath.
   shieldTimer = 0;
   breathTimer = 0;
@@ -191,7 +193,10 @@ export class Game {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
-      powerPreference: 'high-performance',
+      // 'default' lets the browser pick the GPU path: forcing
+      // 'high-performance' wakes discrete GPUs (and drains batteries)
+      // on hybrid laptops; on phones it is ignored anyway.
+      powerPreference: 'default',
     });
     this.rig = new CameraRig(window.innerWidth / window.innerHeight);
     this.scene.add(this.enemyGroup, this.pickupGroup, this.ringGroup, this.towerGroup, this.shotGroup);
@@ -304,12 +309,20 @@ export class Game {
     });
 
     this.lastFrame = performance.now();
+    // Battery/heat: cap the render loop at 60fps — 120Hz panels otherwise
+    // double the GPU+logic work for zero visual benefit in a chill game.
+    const MIN_FRAME_MS = 1000 / 60;
     const loop = (now: number) => {
       this.rafId = requestAnimationFrame(loop);
-      const rawDt = Math.min(0.05, (now - this.lastFrame) / 1000);
+      const elapsed = now - this.lastFrame;
+      if (elapsed < MIN_FRAME_MS - 0.5) return;
+      const rawDt = Math.min(0.05, elapsed / 1000);
       this.lastFrame = now;
+      // Battery: behind the gameover overlay there is nothing to draw.
+      if (this.state === 'gameover') return;
       this.update(rawDt);
-      this.renderer.render(this.scene, this.rig.camera);
+      // Paused: keep the light logic (pause key, resume) but freeze the GPU.
+      if (this.state !== 'paused') this.renderer.render(this.scene, this.rig.camera);
     };
     this.rafId = requestAnimationFrame(loop);
   }
@@ -980,6 +993,8 @@ export class Game {
         `transform ${cs ? cs.transform : '—'} ${cs ? cs.transformOrigin : ''}`,
         rect('#app'), rect('#ui-root'), rect('.menu-screen'), rect('#game-canvas'),
         `lw ${getComputedStyle(document.documentElement).getPropertyValue('--lw').trim()}`,
+        `fps ${this.fpsEma.toFixed(0)} tier ${this.qualityTier} pr ${this.renderer.getPixelRatio().toFixed(2)}`,
+        `draws ${this.renderer.info.render.calls} tris ${this.renderer.info.render.triangles} geo ${this.renderer.info.memory.geometries}`,
       ].join('\n');
     };
     draw();
@@ -2161,7 +2176,7 @@ export class Game {
     this.perfCheckTimer -= rawDt;
     if (this.perfCheckTimer <= 0) {
       this.perfCheckTimer = 2.5;
-      if (this.fpsEma < 42 && this.qualityTier < 3) {
+      if (this.fpsEma < 50 && this.qualityTier < 3) {
         this.qualityTier++;
         this.applyQualityTier();
       }
@@ -2184,17 +2199,24 @@ export class Game {
         this.floatText.update(this.rig.camera, window.innerWidth, window.innerHeight, rawDt);
         break;
       case 'upgrade':
+        // Frozen sim; the draft modal blocks input.
+        break;
       case 'paused':
-        // Frozen sim; UI on top.
+        // Frozen sim; UI on top. Esc/P resumes.
+        if (this.input.consumePause()) this.togglePause();
         break;
     }
     this.music.update();
   }
 
   private applyQualityTier(): void {
-    // Resolution is the last thing we sacrifice: tiers 0-1 keep full
-    // device sharpness (capped 2x), only heavy particles/shake drop first.
-    const pr = Math.min(2, window.devicePixelRatio || 1);
+    // Resolution is the last thing we sacrifice: tiers 0-1 keep device
+    // sharpness, only heavy particles/shake drop first. On touch devices the
+    // cap is 1.5x — fragment cost on a phone is the battery bottleneck, and
+    // low-poly flat shading barely shows the difference.
+    const dpr = window.devicePixelRatio || 1;
+    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    const pr = Math.min(coarse ? 1.5 : 2, dpr);
     const tiers = [pr, pr, 1.5, 1];
     this.renderer.setPixelRatio(tiers[this.qualityTier]);
     this.particleScale = [1, 0.7, 0.5, 0.35][this.qualityTier];
@@ -2317,6 +2339,10 @@ export class Game {
         }
       }
 
+      // Safety net: any path that zeroes HP ends the run — otherwise regen
+      // could resurrect the capybara between contact checks (softlock).
+      if (capy.hp <= 0 && !this.dying) this.startDying();
+
       this.updatePhases(dt);
       this.updateAura(dt);
       this.updateSkills(dt);
@@ -2330,7 +2356,12 @@ export class Game {
       this.updatePond(dt);
       this.updateContacts();
       this.updatePickups(dt);
-      capy.updateBar();
+      // HP bar: 10Hz is plenty (DOM style writes cost paint on mobile).
+      this.barTimer -= dt;
+      if (this.barTimer <= 0) {
+        this.barTimer = 0.1;
+        capy.updateBar();
+      }
 
       // Combo decay.
       if (this.combo > 0) {
@@ -2404,7 +2435,7 @@ export class Game {
       }
     }
     for (const e of enemies) {
-      e.update(dt, capy.pos, capy.radius, new THREE.Vector3());
+      e.update(dt, capy.pos, capy.radius, this.sepScratch);
     }
   }
 
