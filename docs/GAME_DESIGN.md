@@ -106,6 +106,10 @@ intro 7s → chill 11s (фикс) → warning 2.3s → wave ≤50s → chill →
   15% — рандом; карточка прокачки навыка на 5/7 уровнях (+25% иначе);
   карточки с тегами окрашены, механики/навыки помечены бейджем.
 - HUD-чипы собранного билда под полосками; `upgradeLevels` + `runSkill/skillLevel`.
+- **P1** (`8f53b09`): пассивки Толстая шкура / Любит арбузы / Дзен-маэстро /
+  Вихрь лап / Тотемобор / Зоркий глаз; навыки 🛡️ Грязевой щит (−70% урона,
+  отражение 60%) и 🌬️ Большой вдох (invuln + reverse-magnet + гармония ×2);
+  магазин навыков за мета-оранжи (`save.ownedSkills`); секция «Билд» в паузе.
 
 ---
 
@@ -149,8 +153,13 @@ intro 7s → chill 11s (фикс) → warning 2.3s → wave ≤50s → chill →
 - **Перки (магазин, межрановые)**: speed 150, magnet 150, hp 200,
   harvest 300, aura 250, dashDamage 200, dashRange 200.
 - **Скины**: classic 0, orange 100, towel 150, crown 250, rocker 400.
+- **Магазин навыков** (`save.ownedSkills`): 🛡️ щит 250🍊, 🌬️ вдох 300🍊;
+  купленные навыки попадают в пул драфта на 3-м уровне.
+- **Ежедневный челлендж (2.3)**: сид = локальная дата (FNV-1a + mulberry32);
+  драфты и выбор врагов детерминированы на день; рекорд дня локально
+  (`save.dailyBest`), строка рекорда на gameover; кнопка «Ежедневный дзен».
 - **Рановые апгрейды (выбор 1 из 3 между волнами)**: auraRadius ×1.22,
-  auraDamage ×1.3, auraSpeed ×0.85 cd, moveSpeed ×1.1, dashCd ×0.8,
+  auraDamage ×1.3, auraSpeed ×0.88 cd, moveSpeed ×1.1, dashCd ×0.8,
   dashDamage ×1.35, dashRange ×1.25, magnet ×1.4, maxHp +25,
   fruitValue +1, regen +0.25.
 - Сейв: `capyzen_save_v1` (localStorage + зеркало TG CloudStorage);
