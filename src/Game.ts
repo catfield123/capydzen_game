@@ -20,7 +20,7 @@ function clampAuraRadius(s: { auraRadius: number }): void {
 import { FloatTextSystem } from './juice/FloatText';
 import { ParticleSystem } from './juice/ParticleSystem';
 import { ScreenFx } from './juice/ScreenFx';
-import { createAuraDisc, createFeatherProjectile, createKoi, createPulseRing, createTowerBolt, type SkinId } from './models/ModelFactory';
+import { createAuraDisc, createDuckShot, createFeatherProjectile, createKoi, createPulseRing, createTowerBolt, type SkinId } from './models/ModelFactory';
 import type { PlatformAdapter } from './platform/types';
 import { DEFAULT_SAVE, type SaveData } from './platform/types';
 import { UiManager } from './ui/UiManager';
@@ -47,6 +47,9 @@ interface RingFx {
 }
 
 const COMBO_WINDOW = 2.5;
+// Event waves rotate every 4th wave from wave 4 (docs/ROADMAP.md 2.1).
+const EVENTS = ['swarm', 'rain', 'festival'] as const;
+type EventType = (typeof EVENTS)[number];
 
 export class Game {
   // three
@@ -81,14 +84,14 @@ export class Game {
   private menuCapybara: Capybara | null = null;
   private enemies: Enemy[] = [];
   private enemyPools: Record<EnemyType, Enemy[]> = {
-    goose: [], mosquito: [], croc: [], snapper: [], wasp: [], leech: [],
+    goose: [], mosquito: [], croc: [], snapper: [], wasp: [], leech: [], duck: [], hedgehog: [],
   };
   private pickups: Pickup[] = [];
   private pickupPools: Record<PickupKind, Pickup[]> = { orange: [], melon: [], xp: [] };
   private towers: Tower[] = [];
   private towerPool: Tower[] = [];
-  private shots: (FeatherShot & { kind: 'feather' | 'bolt' })[] = [];
-  private shotPool: (FeatherShot & { kind: 'feather' | 'bolt' })[] = [];
+  private shots: (FeatherShot & { kind: 'feather' | 'bolt' | 'quack' })[] = [];
+  private shotPool: (FeatherShot & { kind: 'feather' | 'bolt' | 'quack' })[] = [];
   private kois: { mesh: THREE.Group; pos: THREE.Vector3; angle: number; speed: number; cooldown: number }[] = [];
   private rings: RingFx[] = [];
   private ringPool: THREE.Mesh[] = [];
@@ -144,6 +147,10 @@ export class Game {
 
   // spawner
   private waveBudget = 0;
+  // ---- event waves (2.1): active on waves 4, 8, 12, ... ----
+  eventWave: EventType | null = null;
+  private pendingEvent: EventType | null = null;
+  private eventCount = 0; // rotation index of fired events (skips croc-chase waves)
   private waveSpawned = 0;
   private tutorialHold = false;
   private hintHold = false;
@@ -431,6 +438,7 @@ export class Game {
     this.skillCdTimer = 0;
     this.mechanicOffered = false;
     this.puddleDash = null;
+    this.eventCount = 0;
     this.clearSkillEntities();
     this.input.setSkillIcon(null);
     this.ui.setBuildChips([]);
@@ -839,9 +847,11 @@ export class Game {
     const scale = this.difficulty();
     const e = this.acquireEnemy(type);
     if (type === 'wasp') this.waspDetonated = false;
-    const ranged = type === 'goose' && this.wave >= GOOSE_RANGED_FROM_WAVE;
+    const ranged = (type === 'goose' && this.wave >= GOOSE_RANGED_FROM_WAVE) || type === 'duck';
     e.spawn(new THREE.Vector3(x, 0, z), scale.hp, scale.speed, ranged, mini);
-    if (ranged) {
+    if (ranged && type === 'duck') {
+      e.onShoot = (pos, dir) => this.fireQuack(pos, dir);
+    } else if (ranged) {
       e.onShoot = (pos, dir) => this.fireFeather(pos, dir);
     }
     // Wasps detonate on contact; minis split further wasps handled in killEnemy.
@@ -949,8 +959,16 @@ export class Game {
    *  w1-2: goose+mosquito, w3+: snapper, w5+: wasp, w7+: leech.
    * Occasionally the pick becomes a themed "squad" of a single type.
    */
+  /** Event wave rotation: 4th waves (except croc-chase ones) cycle swarm -> rain -> festival. */
+  private eventForWave(w: number): EventType | null {
+    if (w < 4 || w % 4 !== 0 || w % 3 === 0) return null;
+    return EVENTS[this.eventCount % 3];
+  }
+
   private pickWaveEnemy(): EnemyType {
     const w = this.wave;
+    // Swarm event: mosquitoes only, everywhere.
+    if (this.eventWave === 'swarm') return 'mosquito';
     // Wave 2 introduces mosquitoes alone (wave 1 is the totem spotlight).
     if (w === 2) return 'mosquito';
     const opts: { type: EnemyType; w: number }[] = [
@@ -959,6 +977,8 @@ export class Game {
       { type: 'snapper', w: w >= 3 ? 10 + Math.min(10, w - 2) : 0 },
       { type: 'wasp', w: w >= 5 ? 8 + Math.min(8, w - 4) : 0 },
       { type: 'leech', w: w >= 7 ? 8 + Math.min(8, w - 6) : 0 },
+      { type: 'duck', w: w >= 4 ? 12 + Math.min(10, w - 3) : 0 },
+      { type: 'hedgehog', w: w >= 5 ? 10 + Math.min(10, w - 4) : 0 },
     ];
     // 18% chance: an all-of-one-type squad (adds waves of variety).
     if (w >= 4 && Math.random() < 0.18) {
@@ -1110,17 +1130,17 @@ export class Game {
 
   // ================= goose feathers =================
 
-  private acquireShot(kind: 'feather' | 'bolt'): FeatherShot & { kind: 'feather' | 'bolt' } {
+  private acquireShot(kind: 'feather' | 'bolt' | 'quack'): FeatherShot & { kind: 'feather' | 'bolt' | 'quack' } {
     let s = this.shotPool.pop();
     if (!s) {
-      const mesh = kind === 'bolt' ? createTowerBolt() : createFeatherProjectile();
+      const mesh = kind === 'bolt' ? createTowerBolt() : kind === 'quack' ? createDuckShot() : createFeatherProjectile();
       (mesh as any).__kind = kind;
       s = { mesh, pos: new THREE.Vector3(), vel: new THREE.Vector3(), life: 0, damage: 0, alive: false, kind };
       this.shotGroup.add(mesh);
     } else if ((s.mesh as any).__kind !== kind) {
       // Pooled shot of a different kind: swap only the visual, keep the object.
       this.shotGroup.remove(s.mesh);
-      const mesh = kind === 'bolt' ? createTowerBolt() : createFeatherProjectile();
+      const mesh = kind === 'bolt' ? createTowerBolt() : kind === 'quack' ? createDuckShot() : createFeatherProjectile();
       (mesh as any).__kind = kind;
       s.mesh = mesh;
       this.shotGroup.add(mesh);
@@ -1181,6 +1201,25 @@ export class Game {
     });
   }
 
+  /** Duck quack: slower and weaker than a goose feather. */
+  private fireQuack(from: THREE.Vector3, dir: THREE.Vector3): void {
+    const s = this.acquireShot('quack');
+    s.alive = true;
+    s.mesh.visible = true;
+    s.pos.copy(from);
+    s.pos.y = 1.0;
+    const d = dir.clone().setY(0);
+    if (d.lengthSq() < 0.001) d.set(0, 0, 1);
+    d.normalize();
+    s.vel.copy(d).multiplyScalar(12);
+    s.life = 3;
+    s.damage = 5 + Math.max(0, this.wave - 1) * 0.6;
+    s.mesh.position.copy(s.pos);
+    s.mesh.rotation.y = Math.atan2(d.x, d.z);
+    this.shots.push(s);
+    this.sfx.hit();
+  }
+
   private updateShots(dt: number): void {
     const capy = this.capybara;
     if (!capy) return;
@@ -1206,7 +1245,7 @@ export class Game {
         }
       }
       // Enemy feathers are stopped by towers (friendly fire between chaos units).
-      if (!dead && s.kind === 'feather') {
+      if (!dead && s.kind !== 'bolt') {
         for (const t of this.towers) {
           if (!t.alive) continue;
           if (Math.hypot(s.pos.x - t.pos.x, s.pos.z - t.pos.z) < t.state.radius + 0.3) {
@@ -1253,7 +1292,7 @@ export class Game {
   }
 
   private spawnFruit(): void {
-    const kind: PickupKind = Math.random() < 0.18 ? 'melon' : 'orange';
+    const kind: PickupKind = Math.random() < (this.eventWave === 'festival' ? 0.3 : 0.18) ? 'melon' : 'orange';
     this.spawnPickup(kind, this.randomFieldPos());
   }
 
@@ -1288,7 +1327,7 @@ export class Game {
       }
       case 'chill': {
         this.fruitTimer -= dt;
-        if (this.fruitTimer <= 0 && this.countFruits() < 11) {
+        if (this.fruitTimer <= 0 && this.countFruits() < (this.eventWave === 'festival' ? 16 : 11)) {
           this.fruitTimer = 0.8;
           this.spawnFruit();
         }
@@ -1297,6 +1336,7 @@ export class Game {
         // The breather only ends when the field is actually clean.
         // Fixed breather length: leftovers carry over into the next wave.
         if (this.phaseTimer <= 0) {
+          this.pendingEvent = this.eventForWave(this.wave);
           this.setPhase('warning', 2.3);
           this.ui.showBanner(t('banner_wave'), true);
           this.sfx.waveStart();
@@ -1307,7 +1347,9 @@ export class Game {
       case 'warning': {
         if (this.phaseTimer <= 0) {
           if (this.wave % 3 === 0) {
-            // Croc chase wave.
+            // Croc chase wave: no event wave interferes.
+            this.eventWave = null;
+            this.pendingEvent = null;
             this.setPhase('chase', 60);
             this.chaseTimer = 60;
             this.chaseSpawnTimer = 3;
@@ -1325,6 +1367,17 @@ export class Game {
             this.spawnTimer = 0.2;
             // Chaos totems rise staggered at the start of the wave.
             this.towerTimer = 2.5;
+            // Event wave modifiers (2.1): applied once, at wave start.
+            this.eventWave = this.pendingEvent;
+            if (this.eventWave) {
+              this.eventCount++;
+              if (this.eventWave === 'swarm') this.waveBudget = Math.round(this.waveBudget * 1.6);
+              this.ui.showBanner(t('banner_event_' + this.eventWave), true);
+              if (this.eventWave === 'rain' && this.capybara) {
+                this.capybara.slippery = true;
+                document.body.classList.add('event-rain');
+              }
+            }
             this.music.setIntensity(Math.min(0.95, 0.35 + this.wave * 0.07));
           }
         }
@@ -1335,7 +1388,11 @@ export class Game {
         const alive = this.enemies.length;
         const cap = 40 + this.wave * 4;
         if (this.spawnTimer <= 0 && this.waveSpawned < this.waveBudget && alive < cap) {
-          this.spawnTimer = Math.max(0.3, 1.35 - this.wave * 0.06);
+          const baseInterval = 1.35 - this.wave * 0.06;
+          this.spawnTimer = Math.max(
+            this.eventWave === 'swarm' ? 0.18 : 0.3,
+            baseInterval * (this.eventWave === 'swarm' ? 0.55 : 1),
+          );
           const batch = 1 + Math.floor(Math.random() * Math.min(4, 1 + this.wave / 2.5));
           for (let i = 0; i < batch && this.waveSpawned < this.waveBudget; i++) {
             this.spawnEnemy(this.pickWaveEnemy());
@@ -1400,6 +1457,11 @@ export class Game {
     this.sfx.waveClear();
     // Second Wind re-arms after each wave.
     if (this.capybara) this.capybara.secondWindUsed = false;
+    // Event wave ends with the round.
+    this.eventWave = null;
+    this.pendingEvent = null;
+    if (this.capybara) this.capybara.slippery = false;
+    document.body.classList.remove('event-rain');
     this.wave++;
     this.setPhase('chill', 11);
     this.towerTimer = 1.2;
@@ -1432,6 +1494,8 @@ export class Game {
       const d = Math.hypot(dx, dz);
       if (d > r + e.stats.radius) continue;
       const dir = new THREE.Vector3(dx, 0, dz).normalize();
+      // Hedgehog: the pulse pops the spike ball open (full damage).
+      if (e.type === 'hedgehog' && e.hedgeState === 'curl') e.uncurl();
       this.damageEnemy(e, capy.stats.auraDamage, dir);
       // Static Field mechanic: aura pulses stun flyers.
       if (capy.stats.auraStun > 0 && (e.type === 'mosquito' || e.type === 'wasp')) {
@@ -1899,7 +1963,8 @@ export class Game {
       const isLeech = e.type === 'leech';
       const wasHp = capy.hp;
       e.attackCd = 0.9;
-      const dmgMul = e.isBoss && e.crocState === 'lunge' ? 1.35 : 1;
+      const dmgMul = e.isBoss && e.crocState === 'lunge' ? 1.35
+        : e.type === 'hedgehog' && e.hedgeState === 'curl' ? 1.6 : 1;
       const baseDmg = e.stats.damage * dmgMul;
       const hit = capy.takeHit(baseDmg, dir.clone().multiplyScalar(e.isBoss ? 1.6 : 1));
       // Thorns mechanic: reflect a fraction of landed contact damage.
@@ -2086,6 +2151,16 @@ export class Game {
           const d = Math.hypot(e.pos.x - capy.pos.x, e.pos.z - capy.pos.z);
           if (d < e.stats.radius + capy.radius + 0.3) {
             this.dashHits.add(e);
+            if (e.type === 'hedgehog' && e.hedgeState === 'curl') {
+              // Clank: the spike ball bounces the dash away, no damage.
+              this.sfx.hit();
+              this.rig.addTrauma(0.15);
+              this.particles.burst(e.pos.clone().setY(0.8), {
+                count: 6, color: 0xd9c9a3, speed: 4, up: 2, size: 0.3, life: 0.3, gravity: -3,
+              });
+              this.floatText.spawn(e.pos, 'clang!', '#d9c9a3', 0.9);
+              continue;
+            }
             this.damageEnemy(e, capy.stats.dashDamage, capy.dashDir);
             this.time.hitStop(0.03);
             this.rig.addTrauma(0.2);
@@ -2231,11 +2306,13 @@ export class Game {
     this.fruits++;
     // Lucky Orange mechanic: chance to triple the fruit value.
     const lucky = this.stats.luckyChance > 0 && Math.random() < this.stats.luckyChance;
-    const fruitValue = p.def.value * (lucky ? 3 : 1);
+    // Festival event: every fruit is worth double.
+    const fest = this.eventWave === 'festival';
+    const fruitValue = p.def.value * (lucky ? 3 : 1) * (fest ? 2 : 1);
     this.runOranges += fruitValue;
     this.harmony = Math.min(100, this.harmony + p.def.harmony);
     capy.heal(p.def.heal);
-    this.addScore(10 * this.stats.fruitValue * p.def.value);
+    this.addScore(10 * this.stats.fruitValue * p.def.value * (fest ? 2 : 1));
     this.particles.burst(p.pos.clone(), {
       count: Math.round((p.kind === 'melon' ? 22 : 12) * this.particleScale),
       color: p.kind === 'melon' ? 0x5fd35e : 0xffa63e, color2: 0xffe28a,
@@ -2245,6 +2322,9 @@ export class Game {
     if (lucky) {
       this.floatText.spawn(p.pos.clone().setY(p.pos.y + 0.9), '×3 🍀', '#8fe08a', 1.2);
       this.rig.addTrauma(0.08);
+    }
+    if (fest) {
+      this.floatText.spawn(p.pos.clone().setY(p.pos.y + 1.5), '×2 🎪', '#ffc36e', 1.1);
     }
     if (p.kind === 'melon') {
       this.sfx.eatBig();

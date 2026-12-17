@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import {
-  createCrocodile, createGoose, createHpBar, createLeech, createMosquito,
-  createSnapper, createWasp, type EnemyRig,
+  createCrocodile, createDuck, createGoose, createHedgehog, createHpBar, createLeech,
+  createMosquito, createSnapper, createWasp, type EnemyRig,
 } from '../models/ModelFactory';
 import { ARENA_RADIUS } from '../entities/World';
 
-export type EnemyType = 'goose' | 'mosquito' | 'croc' | 'snapper' | 'wasp' | 'leech';
+export type EnemyType = 'goose' | 'mosquito' | 'croc' | 'snapper' | 'wasp' | 'leech' | 'duck' | 'hedgehog';
 
 /** Goose feather dart fired at the player. */
 export interface FeatherShot {
@@ -36,6 +36,10 @@ export const ENEMY_BASE: Record<EnemyType, EnemyStats> = {
   wasp: { hp: 12, speed: 7.6, radius: 0.5, damage: 18, xp: 2, score: 18 },
   // Vampire splitter: drains HP on touch, splits into two minis on death.
   leech: { hp: 34, speed: 4.2, radius: 0.75, damage: 8, xp: 3, score: 22 },
+  // Ranged harasser: orbits at stand-off and spits quacks (wave 4+).
+  duck: { hp: 20, speed: 4.6, radius: 0.8, damage: 8, xp: 2, score: 16 },
+  // Curls into a spike ball: dash bounces off, aura pulse pops it open.
+  hedgehog: { hp: 60, speed: 3.6, radius: 0.95, damage: 14, xp: 4, score: 26 },
 };
 
 /** Geese start spitting feathers from wave N onwards. */
@@ -46,6 +50,13 @@ export const FEATHER_COOLDOWN = 2.8;
 // Geese spawn at the arena edge (~44u away) and must be able to harass the
 // player well before they close in, so the firing range is large.
 export const FEATHER_RANGE = 13; // was 30 — geese shot across the whole arena
+
+// Duck quack volley tuning.
+export const DUCK_COOLDOWN = 2.4;
+export const DUCK_RANGE = 12;
+// Hedgehog curl tuning.
+export const HEDGE_CURL_RANGE = 4.5;
+export const HEDGE_CURL_TIME = 2.2;
 
 export type CrocState = 'chase' | 'telegraph' | 'lunge' | 'recover' | 'stunned';
 
@@ -87,6 +98,12 @@ export class Enemy {
   stunTimer = 0; // stunned by Static Field / Zen Wave: no AI, no attacks
   slowMul = 1;   // puddle slow multiplier (1 = normal speed)
 
+  // hedgehog curl state machine
+  hedgeState: 'walk' | 'curl' = 'walk';
+  hedgeTimer = 0;
+  // duck orbit direction (flipped randomly so crowds don't stack)
+  orbitDir = Math.random() < 0.5 ? 1 : -1;
+
   // overhead HP bar
   bar: ReturnType<typeof createHpBar>;
   barHeight: number;
@@ -108,14 +125,16 @@ export class Enemy {
       : type === 'croc' ? createCrocodile()
       : type === 'snapper' ? createSnapper()
       : type === 'wasp' ? createWasp()
-      : createLeech();
+      : type === 'leech' ? createLeech()
+      : type === 'duck' ? createDuck()
+      : createHedgehog();
     this.stats = { ...ENEMY_BASE[type] };
     this.rig.group.visible = false;
     this.collectMaterials();
 
     const isBoss = type === 'croc';
-    const widths: Record<EnemyType, number> = { goose: 1.5, mosquito: 1.0, croc: 3.4, snapper: 1.6, wasp: 1.0, leech: 1.3 };
-    const heights: Record<EnemyType, number> = { mosquito: 2.0, goose: 2.3, croc: 3.4, snapper: 2.0, wasp: 1.7, leech: 1.9 };
+    const widths: Record<EnemyType, number> = { goose: 1.5, mosquito: 1.0, croc: 3.4, snapper: 1.6, wasp: 1.0, leech: 1.3, duck: 1.4, hedgehog: 1.5 };
+    const heights: Record<EnemyType, number> = { mosquito: 2.0, goose: 2.3, croc: 3.4, snapper: 2.0, wasp: 1.7, leech: 1.9, duck: 2.2, hedgehog: 1.8 };
     this.barHeight = heights[type];
     this.bar = createHpBar(isBoss ? 3.4 : widths[type], isBoss ? 0.34 : 0.22, this.barHeight, isBoss ? 'boss' : 'enemy');
     this.bar.group.visible = false;
@@ -176,6 +195,8 @@ export class Enemy {
     this.shootCd = 1.2 + Math.random() * 2.2;
     this.ranged = ranged;
     this.snapState = 'walk';
+    this.hedgeState = 'walk';
+    this.hedgeTimer = 0;
     this.snapTimer = 1 + Math.random() * 1.5;
     this.rig.group.visible = true;
     this.rig.group.position.copy(this.pos);
@@ -209,6 +230,7 @@ export class Enemy {
     // Snapper shell: reflects most damage coming from its front (the head side).
     // Hit from behind/side it takes full damage — punishes lazy face-tanking.
     let applied = dmg;
+    if (this.type === 'hedgehog' && this.hedgeState === 'curl') applied = dmg * 0.1; // spike ball armor
     if (this.type === 'snapper' && fromDir && fromDir.lengthSq() > 0.001) {
       const facing = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
       const frontal = facing.dot(fromDir.clone().setY(0).normalize());
@@ -255,6 +277,19 @@ export class Enemy {
       move.copy(this.updateWasp(dt, toPlayer, dist));
     } else if (this.type === 'leech') {
       move.copy(this.updateLeech(dt, toPlayer, dist));
+    } else if (this.type === 'hedgehog') {
+      if (this.hedgeState === 'curl') {
+        this.hedgeTimer -= dt;
+        // Unroll once the player backs off or the curl timer expires.
+        if (this.hedgeTimer <= 0 && dist > HEDGE_CURL_RANGE + 1) this.uncurl();
+      } else {
+        const speed = this.stats.speed * this.speedScale * this.slowMul;
+        move.addScaledVector(toPlayer, 1);
+        if (move.lengthSq() > 0.001) move.normalize().multiplyScalar(speed);
+        if (dist < HEDGE_CURL_RANGE) this.curlUp();
+      }
+    } else if (this.type === 'duck') {
+      move.copy(this.updateDuck(dt, toPlayer, dist));
     } else {
       const speed = this.stats.speed * this.speedScale * this.slowMul;
       // Chase with a sinusoidal wobble so movement feels alive.
@@ -285,14 +320,16 @@ export class Enemy {
 
     this.rig.group.position.copy(this.pos);
 
-    // Ranged attack (goose spits feathers from a stand-off distance).
-    if (!stunned && this.ranged && this.type === 'goose') {
+    // Ranged attack (goose feathers / duck quacks from a stand-off distance).
+    if (!stunned && this.ranged && (this.type === 'goose' || this.type === 'duck')) {
       this.shootCd -= dt;
-      // Fire when in range and not point-blank (so it kites rather than suiciding).
-      if (this.shootCd <= 0 && dist > 3.5 && dist < FEATHER_RANGE) {
-        this.shootCd = FEATHER_COOLDOWN * (0.75 + Math.random() * 0.5);
+      const isDuck = this.type === 'duck';
+      const range = isDuck ? DUCK_RANGE : FEATHER_RANGE;
+      const cd = isDuck ? DUCK_COOLDOWN : FEATHER_COOLDOWN;
+      if (this.shootCd <= 0 && dist > 4 && dist < range) {
+        this.shootCd = cd * (0.75 + Math.random() * 0.5);
         const dir = toPlayer.clone();
-        this.onShoot?.(this.pos.clone().setY(1.3), dir);
+        this.onShoot?.(this.pos.clone().setY(isDuck ? 1.0 : 1.3), dir);
       }
     }
 
@@ -477,6 +514,30 @@ export class Enemy {
     return move;
   }
 
+  /** Hedgehog curls into a spike ball (dash-immune; aura pops it). */
+  curlUp(): void {
+    if (this.hedgeState === 'curl') return;
+    this.hedgeState = 'curl';
+    this.hedgeTimer = HEDGE_CURL_TIME;
+  }
+
+  uncurl(): void {
+    this.hedgeState = 'walk';
+  }
+
+  /** Duck strafe AI: hold ~7-9u from the player and circle sideways. */
+  private updateDuck(dt: number, toPlayer: THREE.Vector3, dist: number): THREE.Vector3 {
+    if (Math.random() < dt * 0.3) this.orbitDir *= -1;
+    const speed = this.stats.speed * this.speedScale * this.slowMul;
+    const tangent = new THREE.Vector3(-toPlayer.z * this.orbitDir, 0, toPlayer.x * this.orbitDir);
+    const move = new THREE.Vector3();
+    if (dist > 9) move.addScaledVector(toPlayer, 1); // close in
+    else if (dist < 6) move.addScaledVector(toPlayer, -1); // keep distance
+    move.addScaledVector(tangent, 0.9); // strafe
+    if (move.lengthSq() > 0.001) move.normalize().multiplyScalar(speed);
+    return move;
+  }
+
   private animate(dt: number, move: THREE.Vector3): void {
     const p = this.rig.anim.parts;
     const speed = move.length();
@@ -514,6 +575,27 @@ export class Enemy {
       const pulse = 1 + Math.sin(this.time * 5) * 0.08;
       const s = this.baseScale;
       this.rig.group.scale.set(s * pulse * (1 + sq * 0.2), s * (2 - pulse) * (1 - sq * 0.25), s * pulse);
+    } else if (this.rig.anim.kind === 'hedgehog') {
+      const s = this.baseScale;
+      if (this.hedgeState === 'curl') {
+        // Ball: squashed, shivering, head tucked away.
+        (p.head as THREE.Object3D).visible = false;
+        (p.spikes as THREE.Object3D).position.y = -0.1;
+        const shim = Math.sin(this.time * 26) * 0.03;
+        this.rig.group.scale.set(s * (1.08 + shim), s * 0.72, s * (1.08 + shim));
+      } else {
+        (p.head as THREE.Object3D).visible = true;
+        (p.spikes as THREE.Object3D).position.y = 0;
+        this.rig.group.rotation.z = Math.sin(this.time * 10) * 0.07 * Math.min(1, speed / 4);
+        this.rig.group.scale.set(s * (1 + sq * 0.15), s * (1 - sq * 0.2), s * (1 + sq * 0.1));
+      }
+    } else if (this.rig.anim.kind === 'duck') {
+      // Goose-like waddle with a softer flap.
+      this.rig.group.rotation.z = Math.sin(this.time * 8) * 0.1 * Math.min(1, speed / 4);
+      const flap = Math.sin(this.time * (5 + speed)) * 0.3 * Math.min(1, speed / 3);
+      (p.wingL as THREE.Mesh).rotation.z = 0.2 + flap;
+      (p.wingR as THREE.Mesh).rotation.z = -0.2 - flap;
+      this.rig.group.scale.set(1 + sq * 0.2, 1 - sq * 0.3, 1 + sq * 0.12);
     } else {
       // Croc: jaw opens during telegraph/lunge, body slithers.
       const jawOpen = this.crocState === 'telegraph' ? 0.55 : this.crocState === 'lunge' ? 0.75 : 0.06;

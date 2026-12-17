@@ -180,7 +180,7 @@ export function createCapybara(skin: SkinId = 'classic'): CapybaraRig {
 
 export interface EnemyRig {
   group: THREE.Group;
-  anim: { kind: 'goose' | 'mosquito' | 'croc' | 'snapper' | 'wasp' | 'leech'; parts: Record<string, THREE.Object3D> };
+  anim: { kind: 'goose' | 'mosquito' | 'croc' | 'snapper' | 'wasp' | 'leech' | 'duck' | 'hedgehog'; parts: Record<string, THREE.Object3D> };
   shadow: THREE.Object3D;
 }
 
@@ -210,6 +210,62 @@ export function createGoose(): EnemyRig {
   const shadow = makeBlobShadow(0.8);
   group.add(shadow);
   return { group, anim: { kind: 'goose', parts: { body, wingL, wingR, neck, head } }, shadow };
+}
+
+/** Duck — ranged harasser: mallard-green head, flat orange bill. */
+export function createDuck(): EnemyRig {
+  const group = new THREE.Group();
+  const body = part(ico(1), mat(0xf6e7c9), 0.6, 0.5, 0.8, 0, 0.7, 0);
+  group.add(body);
+  const wingMat = mat(0xe8d3ab);
+  const wingL = part(ico(1), wingMat, 0.16, 0.36, 0.55, -0.52, 0.72, -0.05);
+  const wingR = part(ico(1), wingMat.clone(), 0.16, 0.36, 0.55, 0.52, 0.72, -0.05);
+  group.add(wingL, wingR);
+  const head = part(ico(1), mat(0x7fb069), 0.24, 0.22, 0.26, 0, 1.3, 0.6);
+  group.add(head);
+  const bill = part(box(), mat(0xffa63e), 0.22, 0.09, 0.3, 0, 1.24, 0.9);
+  group.add(bill);
+  const tail = part(cone(4), mat(0xe8d3ab), 0.16, 0.35, 0.16, 0, 0.8, -0.78);
+  tail.rotation.x = -Math.PI / 2.4;
+  group.add(tail);
+  const eyeMat = mat(0x2a2a2a);
+  group.add(part(ico(0), eyeMat, 0.045, 0.045, 0.045, -0.13, 1.36, 0.76));
+  group.add(part(ico(0), eyeMat.clone(), 0.045, 0.045, 0.045, 0.13, 1.36, 0.76));
+  const shadow = makeBlobShadow(0.75);
+  group.add(shadow);
+  return { group, anim: { kind: 'duck', parts: { body, wingL, wingR, head } }, shadow };
+}
+
+/** Hedgehog — curls into a spike ball: dash-immune, aura-pop it to open up. */
+export function createHedgehog(): EnemyRig {
+  const group = new THREE.Group();
+  const body = part(ico(1), mat(0x8a6f4d), 0.62, 0.45, 0.75, 0, 0.55, 0);
+  group.add(body);
+  const spikeMat = mat(0x4d3a26);
+  const spikes = new THREE.Group();
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2;
+    const s = part(cone(4), spikeMat.clone(), 0.09, 0.42, 0.09, Math.cos(a) * 0.42, 0.85, Math.sin(a) * 0.34);
+    s.rotation.z = -Math.cos(a) * 0.7;
+    s.rotation.x = Math.sin(a) * 0.7;
+    spikes.add(s);
+  }
+  spikes.add(part(cone(4), spikeMat.clone(), 0.1, 0.5, 0.1, 0, 1.0, 0));
+  group.add(spikes);
+  const head = part(ico(1), mat(0xc9a876), 0.22, 0.18, 0.26, 0, 0.5, 0.72);
+  group.add(head);
+  group.add(part(ico(0), mat(0x33261a), 0.06, 0.06, 0.06, 0, 0.48, 0.96));
+  const shadow = makeBlobShadow(0.8);
+  group.add(shadow);
+  return { group, anim: { kind: 'hedgehog', parts: { body, head, spikes } }, shadow };
+}
+
+/** Quack projectile: a flat orange bill with a water droplet trailing. */
+export function createDuckShot(): THREE.Group {
+  const g = new THREE.Group();
+  g.add(part(box(), mat(0xffa63e), 0.16, 0.08, 0.4, 0, 0, 0.1));
+  g.add(part(sphere(), mat(0x9ad7f0, { emissive: 0x1a4a66 }), 0.16, 0.16, 0.16, 0, 0.02, -0.18));
+  return g;
 }
 
 export function createMosquito(): EnemyRig {

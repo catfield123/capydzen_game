@@ -99,6 +99,24 @@ html, body {
 
 .hidden { display: none !important; }
 
+/* --- rain event overlay (2.1): CSS streaks + cool tint, no particle system --- */
+#rain-fx {
+  position: absolute; inset: 0; pointer-events: none; z-index: 4;
+  opacity: 0; transition: opacity 0.8s ease;
+  background:
+    repeating-linear-gradient(12deg, rgba(190,220,255,0) 0px, rgba(190,220,255,0) 26px, rgba(190,220,255,0.26) 27px, rgba(190,220,255,0) 28px),
+    linear-gradient(rgba(40,70,110,0.15), rgba(30,55,90,0.22));
+  background-size: 90px 240px, 100% 100%;
+}
+body.event-rain #rain-fx {
+  opacity: 1;
+  animation: rain-fall 0.45s linear infinite;
+}
+@keyframes rain-fall {
+  from { background-position: 0 0, 0 0; }
+  to { background-position: -36px 240px, 0 0; }
+}
+
 /* --- skill button (build system) --- */
 #skill-btn {
   position: absolute;
