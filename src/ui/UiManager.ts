@@ -89,9 +89,12 @@ export class UiManager {
         <button class="lang-btn ${getLang() === 'en' ? 'active' : ''}" data-lang="en">EN</button>
         <button class="fs-btn" data-act="fs" title="Fullscreen">⛶</button>
       </div>
-      <div class="game-title" data-i18n-skip>CAPYBARA<br>ZEN</div>
-      <div class="game-subtitle" data-k="subtitle"></div>
-      <div class="menu-oranges" data-k-oranges></div>
+      <div class="menu-info">
+        <div class="game-title" data-i18n-skip>CAPYBARA<br>ZEN</div>
+        <div class="game-subtitle" data-k="subtitle"></div>
+        <div class="menu-oranges" data-k-oranges></div>
+        <div class="menu-best" data-k-best></div>
+      </div>
       <div class="menu-buttons">
         <button class="btn big" data-act="play" data-k="play"></button>
         <button class="btn secondary" data-act="daily" data-k="menu_daily"></button>
@@ -103,7 +106,6 @@ export class UiManager {
           ${this.game.platform.isTelegram() ? `<button class="btn secondary" data-act="home" data-k="addHome"></button>` : ''}
         </div>
       </div>
-      <div class="menu-best" data-k-best></div>
     `;
     this.uiRoot.appendChild(el);
     this.menu = el;

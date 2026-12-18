@@ -118,6 +118,12 @@ export class Input {
     } catch { this.invMatrix = null; }
   }
 
+  /** Drop cached inverse matrix (call when #app's CSS transform changes). */
+  invalidateTransform(): void {
+    this.invMatrix = null;
+    this.invMatrixTime = 0;
+  }
+
   /** Screen coords -> #app local coords under the transform actually applied. */
   private mapPointer(e: PointerEvent): { x: number; y: number } {
     this.refreshInvMatrix();

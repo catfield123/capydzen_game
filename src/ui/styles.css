@@ -11,6 +11,8 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
+  --chrome-left: 0px;
+  --chrome-right: 0px;
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -345,7 +347,8 @@ body.event-rain #rain-fx::before { animation: rain-slide 0.45s linear infinite; 
   backdrop-filter: blur(3px);
   animation: overlay-in 0.25s ease-out;
   padding: calc(14px + var(--safe-top)) calc(14px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(14px + var(--safe-left));
-  padding-right: calc(14px + var(--chrome-right, 0px)); /* keep clear of TG chrome */
+  padding-left: calc(14px + var(--safe-left) + var(--chrome-left, 0px)); /* keep clear of TG chrome */
+  padding-right: calc(14px + var(--safe-right) + var(--chrome-right, 0px));
   overflow-y: auto;
 }
 @keyframes overlay-in { from { opacity: 0; } }
@@ -360,12 +363,14 @@ body.event-rain #rain-fx::before { animation: rain-slide 0.45s linear infinite; 
   justify-content: safe center;
   gap: 16px;
   padding: calc(16px + var(--safe-top)) 16px calc(16px + var(--safe-bottom));
-  padding-right: calc(16px + var(--chrome-right, 0px)); /* keep clear of TG chrome */
+  padding-left: calc(16px + var(--safe-left) + var(--chrome-left, 0px)); /* keep clear of TG chrome */
+  padding-right: calc(16px + var(--safe-right) + var(--chrome-right, 0px));
   overflow-y: auto; /* landscape logical height is short — must scroll */
   overflow-x: hidden; /* no phantom horizontal scroll in the rotated view */
   overscroll-behavior: contain;
   text-align: center;
 }
+.menu-info { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 100%; }
 .game-title {
   font-size: clamp(40px, calc(0.09 * var(--lw, 100vw)), 84px); font-weight: 900; letter-spacing: 3px; line-height: 0.95;
   background: linear-gradient(180deg, #fff3d6, var(--accent) 60%, #e07b2a);
@@ -376,20 +381,46 @@ body.event-rain #rain-fx::before { animation: rain-slide 0.45s linear infinite; 
 @keyframes title-float { from { transform: translateY(0) rotate(-1deg); } to { transform: translateY(-8px) rotate(1deg); } }
 .game-subtitle { font-size: clamp(14px, calc(0.026 * var(--lw, 100vw)), 19px); color: var(--text-dim); font-weight: 600; max-width: 560px; text-shadow: 0 1px 4px rgba(0,0,0,0.6); }
 
-/* Rotated logical view is SHORT (~390px): compact the menu so it fits
-   without scrolling on every device. */
-body.rotated .menu-screen { gap: 6px; padding: 8px 12px; padding-right: calc(12px + var(--chrome-right, 0px)); }
-body.rotated .game-title { font-size: clamp(28px, 0.05 * var(--lw, 100vw), 52px); line-height: 0.92; }
-body.rotated .game-subtitle { font-size: clamp(12px, 0.022 * var(--lw, 100vw), 15px); max-width: 92%; }
-body.rotated .menu-buttons { gap: 8px; margin-top: 2px; }
-body.rotated .menu-buttons .btn.big { padding: 12px 34px; }
-body.rotated .menu-best { font-size: 12px; }
+/* Short landscape viewport (rotated TG portrait OR real phone landscape,
+   logical height <= ~520px): two-column compact menu that must fit WITHOUT
+   scrolling. body.landscape-compact is toggled by OrientationManager. */
+body.landscape-compact .menu-screen {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(12px, 3.5vw, 40px);
+  padding: calc(6px + var(--safe-top)) 10px calc(6px + var(--safe-bottom));
+  padding-left: calc(10px + var(--safe-left) + var(--chrome-left, 0px));
+  padding-right: calc(10px + var(--safe-right) + var(--chrome-right, 0px));
+  overflow: hidden;
+}
+body.landscape-compact .menu-info { flex: 0 1 46%; gap: 4px; min-width: 0; }
+body.landscape-compact .game-title {
+  font-size: clamp(18px, calc(0.09 * var(--lh, 100vh)), 38px);
+  line-height: 0.9; letter-spacing: 2px;
+}
+body.landscape-compact .game-subtitle { font-size: 12px; line-height: 1.25; max-width: 100%; }
+body.landscape-compact .menu-oranges { font-size: 12px; }
+body.landscape-compact .menu-best { font-size: 11px; }
+body.landscape-compact .menu-buttons {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 6px 8px;
+  margin-top: 0;
+  align-items: stretch;
+  justify-items: stretch;
+}
+body.landscape-compact .menu-buttons .btn { padding: 8px 14px; font-size: 13px; border-radius: 11px; }
+body.landscape-compact .menu-buttons .btn.big { padding: 10px 20px; font-size: 17px; border-radius: 13px; }
+body.landscape-compact .menu-buttons .row { grid-column: 1 / -1; gap: 8px; }
+body.landscape-compact .menu-lang { top: 4px; right: calc(4px + var(--safe-right) + var(--chrome-right, 0px)); }
 .menu-buttons { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; align-items: center; }
 .menu-buttons .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
 .menu-best { font-size: 14px; color: var(--text-dim); font-weight: 700; }
 .menu-oranges { font-size: 16px; font-weight: 800; color: var(--accent); text-shadow: 0 1px 3px rgba(0,0,0,0.5); }
 .menu-lang {
-  position: absolute; top: calc(12px + var(--safe-top)); right: calc(12px + var(--safe-right));
+  position: absolute; top: calc(12px + var(--safe-top)); right: calc(12px + var(--safe-right) + var(--chrome-right, 0px));
   display: flex; gap: 6px;
 }
 .fs-btn {

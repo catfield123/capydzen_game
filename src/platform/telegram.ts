@@ -54,11 +54,19 @@ export class TelegramAdapter implements PlatformAdapter {
       tg.expand();
       tg.disableVerticalSwipes?.();
       // Games feel best in landscape fullscreen; ignore failures (compact windows etc).
-      // lockOrientation REQUIRES the 'landscape' argument per Bot API docs;
-      // calling it bare is a silent no-op — this is what kept us on the
-      // rotation hack on devices that could go real landscape.
-      try { tg.lockOrientation?.('landscape'); } catch { /* ignore */ }
-      tg.requestFullscreen?.({ immersive: true } as any)?.catch?.(() => {});
+      // lockOrientation REQUIRES the 'landscape' argument per Bot API docs and
+      // Telegram only honors it in fullscreen on some clients, so: request
+      // fullscreen first, then (re)try the lock both after the promise settles
+      // and on fullscreenChanged.
+      const lockLandscape = (): void => { try { tg.lockOrientation?.('landscape'); } catch { /* ignore */ } };
+      try {
+        const fs = tg.requestFullscreen?.({ immersive: true } as any);
+        Promise.resolve(fs).then(lockLandscape).catch(() => {});
+      } catch { /* ignore */ }
+      lockLandscape();
+      // If the lock really took effect, the viewport becomes landscape and the
+      // virtual-rotation branch turns itself off on the next resize.
+      tg.onEvent?.('fullscreenChanged', lockLandscape);
 
       // Theme sync — best effort, game has its own palette but honor accents.
       this.applyTheme();
@@ -75,10 +83,16 @@ export class TelegramAdapter implements PlatformAdapter {
     const insets = this.tg.safeAreaInset ?? this.tg.contentSafeAreaInset;
     if (!insets) return;
     const root = document.documentElement.style;
-    root.setProperty('--safe-top', `${insets.top}px`);
-    root.setProperty('--safe-bottom', `${insets.bottom}px`);
-    root.setProperty('--safe-left', `${insets.left}px`);
-    root.setProperty('--safe-right', `${insets.right}px`);
+    // Guard against partially-populated inset objects: an "undefinedpx" var
+    // makes any calc() using it invalid, zeroing the whole padding shorthand.
+    const px = (v: unknown): string => {
+      const n = Number(v);
+      return `${Number.isFinite(n) ? Math.max(0, n) : 0}px`;
+    };
+    root.setProperty('--safe-top', px(insets.top));
+    root.setProperty('--safe-bottom', px(insets.bottom));
+    root.setProperty('--safe-left', px(insets.left));
+    root.setProperty('--safe-right', px(insets.right));
   }
 
   detectLang(): 'ru' | 'en' { return this.lang; }
@@ -136,7 +150,10 @@ export class TelegramAdapter implements PlatformAdapter {
 
   /** Mini App is immersive by definition; re-request fullscreen + expand. */
   toggleFullscreen(): void {
-    try { this.tg.requestFullscreen?.({ immersive: true }); } catch { /* ignore */ }
+    try {
+      const fs = this.tg.requestFullscreen?.({ immersive: true });
+      Promise.resolve(fs).then(() => { try { this.tg.lockOrientation?.('landscape'); } catch { /* ignore */ } }).catch(() => {});
+    } catch { /* ignore */ }
     try { this.tg.expand?.(); } catch { /* ignore */ }
     try { this.tg.lockOrientation?.('landscape'); } catch { /* ignore */ }
   }
