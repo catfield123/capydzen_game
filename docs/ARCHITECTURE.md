@@ -74,34 +74,50 @@ test/*.mjs             — Playwright-тесты (Firefox headless)
      только даунгрейдом и `pixelRatio` оставался 1x — мыло на телефонах);
    - построение сцены меню-сцены, UI, Input, платформенный `init()`.
 4. `platform.init()` (telegram.ts): `ready()`, `expand()`,
-   `disableVerticalSwipes()`, **`lockOrientation('landscape')`** (аргумент
-   обязателен, голый вызов — no-op!), `requestFullscreen({immersive:true})`.
+   `disableVerticalSwipes()`, `requestFullscreen({immersive:true})` → затем
+   **`lockOrientation('landscape')`** (аргумент обязателен, голый вызов —
+   no-op; на части клиентов лок работает только в fullscreen — поэтому лок
+   повторяется после промиса fullscreen и на `fullscreenChanged`).
 
-### Виртуальный ландшафт (поворот-костыль)
+### Виртуальный ландшафт (`OrientationManager`)
 TG форсит портрет, поэтому в TG-режиме на портрете приложение рисуется
 ландшафтом и крутится CSS-трансформом:
 
-- `Game.virtualLandscape` + `updateOrientation()` → класс `body.rotated`;
-- `Game.applyRotGeometry()`: `#app` и `#ui-root` получают **явные inline px**
-  (`width=innerHeight px; height=innerWidth px`, `transformOrigin 0 0`,
-  `translate(0,H) rotate(-90deg)`). CCW — чтобы кнопка «Закрыть» TG была
-  справа у пользователя. Явные px — принципиально: stretch/`inset:0`/`vh`
-  внутри повёрнутого fixed-контейнера рассинхронятся в части webview (меню
-  обрезало «половину» — корень там);
+- `src/platform/orientation.ts` (`OrientationManager`) создаётся в `main.ts`
+  **до** ожидания Telegram SDK — загрузочный экран поворачивается сразу;
+  в `index.html` есть такой же инлайн-скрипт для первого кадра до бандла;
+- класс `body.rotated`; направление поворота зависит от того, каким боком
+  держат телефон: `side='left'` (верхний край телефона слева, gamma < 0) →
+  `translate(W,0) rotate(90deg)`, `side='right'` (верхний край справа,
+  gamma > 0) → `translate(0,H) rotate(-90deg)` (legacy-дефолт). Сторона
+  берётся из `deviceorientation` gamma с порогом 40° и дебаунсом 120 мс;
+  смена стороны перестраивает геометрию и инвалидирует кэш матрицы Input;
+- `#app` и `#ui-root` получают **явные inline px** (`width=innerHeight px;
+  height=innerWidth px`, `transformOrigin 0 0`). Явные px — принципиально:
+  stretch/`inset:0`/`vh` внутри повёрнутого fixed-контейнера рассинхронятся
+  в части webview (меню обрезало «половину» — корень там);
 - CSS-переменные `--lw/--lh` (логические px) для clamp-шрифтов и размеров;
-- `--chrome-right` = полоса нативного чипа TG поверх одного из краёв
-  (в ротации физический верх → локальный правый). Значение
+- `--chrome-right` / `--chrome-left`: полоса нативного чипа TG поверх
+  физического верха. При `rotate(-90deg)` физический верх → логический
+  правый край, при `rotate(+90deg)` → логический левый. Значение
   `clamp(56..96, safeAreaInset.top)` — **кламп обязателен**: мусорный inset
   в сотни px резал меню по центру экрана;
 - `Input.refreshInvMatrix()`: читает `getComputedStyle(#app).transform` →
   `DOMMatrix.inverse()` → `transformPoint(clientX, clientY)` —
   **самокалибровка**: маппинг точки пальца выводится из фактической
-  трансформации, а не из захардкоженного своп-угадаивания осей;
+  трансформации (работает для обоих ±90°);
 - фолбэк без матрицы: `{x: innerHeight - clientY, y: clientX}`.
 
 Если `lockOrientation('landscape')` сработал на устройстве — viewport
 становится настоящим ландшафтом, `innerWidth > innerHeight`, и вся
 ротационная ветка сама отключается (логика живёт на живых размерах).
+
+### Компактное меню без скролла (`body.landscape-compact`)
+`OrientationManager` добавляет класс, когда логическая высота ландшафта
+≤ 520px (и телефонная ротация, и настоящий ландшафт). Меню становится
+двухколоночным: слева `.menu-info` (заголовок/подзаголовок/апельсины/рекорд),
+справа `.menu-buttons` сеткой 2×N; `overflow: hidden` — прокрутка не нужна.
+Учитываются `--safe-*` и chrome-полоса текущей стороны.
 
 ---
 

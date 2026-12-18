@@ -36,6 +36,34 @@
       <div class="rotate-text">Поверни телефон горизонтально<br><span>Rotate your device</span></div>
     </div>
   </div>
+  <!-- Pre-boot virtual landscape: rotate the loading screen immediately,
+       before the app bundle / Telegram SDK finishes loading. The full
+       OrientationManager (both landscape directions, sensor tracking) takes
+       over once the bundle starts. -->
+  <script>
+    (function () {
+      var tg = !!(window.Telegram && window.Telegram.WebApp) ||
+        /tgWebApp/i.test(location.search + location.hash) ||
+        /Telegram/i.test(navigator.userAgent);
+      if (!tg) return;
+      var W = window.innerWidth, H = window.innerHeight;
+      var portrait = H > W;
+      var rotated = portrait;
+      var lh = rotated ? W : H;
+      if (rotated) {
+        var app = document.getElementById('app');
+        var ui = document.getElementById('ui-root');
+        if (!app) return;
+        document.body.classList.add('rotated');
+        app.style.width = H + 'px';
+        app.style.height = W + 'px';
+        app.style.transformOrigin = '0 0';
+        app.style.transform = 'translate(0px, ' + H + 'px) rotate(-90deg)';
+        if (ui) { ui.style.width = H + 'px'; ui.style.height = W + 'px'; }
+      }
+      if (lh <= 520 && (!rotated ? W > H : true)) document.body.classList.add('landscape-compact');
+    })();
+  </script>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
