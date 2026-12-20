@@ -24,6 +24,7 @@ import { ScreenFx } from './juice/ScreenFx';
 import { createAuraDisc, createDuckShot, createFeatherProjectile, createKoi, createPulseRing, createTowerBolt, type SkinId } from './models/ModelFactory';
 import type { PlatformAdapter } from './platform/types';
 import { DEFAULT_SAVE, type SaveData } from './platform/types';
+import { OrientationManager } from './platform/orientation';
 import { UiManager } from './ui/UiManager';
 
 /** A wave force-ends after this many seconds even if the field isn't clean,
@@ -187,9 +188,12 @@ export class Game {
 
   private lastFrame = 0;
   private rafId = 0;
+  private orientation: OrientationManager;
 
-  constructor(canvas: HTMLCanvasElement, platform: PlatformAdapter) {
+  constructor(canvas: HTMLCanvasElement, platform: PlatformAdapter, orientation?: OrientationManager) {
     this.platform = platform;
+    this.orientation = orientation ?? new OrientationManager(platform.name === 'telegram');
+    this.orientation.onChange(() => { this.input?.invalidateTransform(); this.resize(); });
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -198,13 +202,14 @@ export class Game {
       // on hybrid laptops; on phones it is ignored anyway.
       powerPreference: 'default',
     });
-    this.rig = new CameraRig(window.innerWidth / window.innerHeight);
+    const { width: lw, height: lh } = this.orientation.logicalSize();
+    this.rig = new CameraRig(lw / lh);
     this.scene.add(this.enemyGroup, this.pickupGroup, this.ringGroup, this.towerGroup, this.shotGroup);
 
     this.auraDisc = createAuraDisc();
     this.auraDisc.visible = false;
 
-    window.addEventListener('resize', () => { this.updateOrientation(); this.resize(); });
+    window.addEventListener('resize', () => { this.orientation.sync(); this.resize(); });
   }
 
   async boot(): Promise<void> {
@@ -248,7 +253,8 @@ export class Game {
 
     this.setupMenuScene();
     this.ui.showMenu();
-    this.updateOrientation(); // must run before the first resize() (virtual landscape)
+    this.orientation.sync();
+    this.input.rotated = this.orientation.rotated;
     this.resize();
     this.applyQualityTier(); // set pixelRatio at boot (was only applied on downgrades)
 
@@ -295,10 +301,10 @@ export class Game {
     // unless we're in virtual-landscape mode (Telegram), where portrait is normal.
     const portraitMQ = window.matchMedia?.('(orientation: portrait) and (pointer: coarse)');
     const onPortrait = () => {
-      if (portraitMQ?.matches && !this.virtualLandscape && this.state === 'playing') this.togglePause();
+      if (portraitMQ?.matches && !this.orientation.rotated && this.state === 'playing') this.togglePause();
     };
     portraitMQ?.addEventListener?.('change', onPortrait);
-    this.updateOrientation();
+    this.orientation.sync();
     onPortrait();
 
     // F = fullscreen toggle (anywhere except while typing — we have no inputs).
@@ -329,73 +335,34 @@ export class Game {
 
 
 
-  /**
-   * Telegram Mini Apps are portrait-locked on most clients. Instead of a
-   * rotate-your-phone overlay we render the whole UI/canvas in landscape and
-   * CSS-rotate it 90° into the portrait viewport (body.rotated).
-   */
-  private virtualLandscape = false;
-
-  private updateOrientation(): void {
-    const portrait = window.innerHeight > window.innerWidth;
-    const rotated = this.platform.name === 'telegram' && portrait;
-    if (rotated === this.virtualLandscape) return;
-    this.virtualLandscape = rotated;
-    document.body.classList.toggle('rotated', rotated);
-    this.input.rotated = rotated;
-  }
-
   resize(): void {
-    // Logical (landscape) size when the app is CSS-rotated.
-    const w = this.virtualLandscape ? window.innerHeight : window.innerWidth;
-    const h = this.virtualLandscape ? window.innerWidth : window.innerHeight;
-    this.applyRotGeometry();
+    // Always keep the orientation controller in sync with the current viewport
+    // before deriving logical dimensions.
+    this.orientation.sync();
+    const { width: w, height: h } = this.orientation.logicalSize();
+    if (this.input) {
+      this.input.rotated = this.orientation.rotated;
+      this.input.invalidateTransform();
+    }
     // CSS vars so font clamps track the LOGICAL width, not the viewport's.
     const root = document.documentElement.style;
     root.setProperty('--lw', `${w}px`);
     root.setProperty('--lh', `${h}px`);
     // In rotated TG view the native chrome strip covers one logical edge
-    // (physical top -> local right). Tell the UI via a CSS var; it pads the
-    // menu/overlays so nothing hides under the Telegram close button.
+    // (physical top): logical RIGHT for rotate(-90deg), LEFT for rotate(+90deg).
     const tgInset = (window as unknown as { Telegram?: { WebApp?: { safeAreaInset?: { top?: number } } } }).Telegram?.WebApp?.safeAreaInset?.top ?? 0;
     // Clamp! A WebView reporting a garbage-safe inset (hundreds of px) used to
-    // push padding-right to half the screen, and overflow-x:hidden then
-    // clipped the whole menu at a mid-screen seam.
-    const chrome = this.virtualLandscape ? Math.min(96, Math.max(56, Math.ceil(tgInset) || 56)) : 0;
-    root.setProperty('--chrome-right', `${chrome}px`);
+    // push padding to half the screen and clip the whole menu at a mid-screen seam.
+    const chrome = this.orientation.rotated ? Math.min(96, Math.max(56, Math.ceil(tgInset) || 56)) : 0;
+    const chromeLeft = this.orientation.rotated && this.orientation.side === 'left' ? chrome : 0;
+    const chromeRight = this.orientation.rotated && this.orientation.side === 'right' ? chrome : 0;
+    root.setProperty('--chrome-left', `${chromeLeft}px`);
+    root.setProperty('--chrome-right', `${chromeRight}px`);
     this.renderer.setSize(w, h, false);
     this.rig.resize(w / h);
     // Phones: pull the camera in a bit so the capybara & enemies read bigger.
     const isPhone = h < 560 || Math.min(w, h) < 480;
     this.rig.setZoom(isPhone ? 0.78 : 1);
-  }
-
-  /**
-   * Exact-px rotation geometry. Done in JS (not vh/vw CSS) so the transform
-   * and Input.mapPointer share one source of truth — vh units desync from
-   * the layout viewport on real webviews and shift the joystick.
-   */
-  private applyRotGeometry(): void {
-    const app = document.getElementById('app');
-    if (!app) return;
-    // #ui-root gets the SAME explicit px box as #app: some WebViews resolve
-    // inset:0 stretch-sizing inside a transformed fixed ancestor against the
-    // PRE-rotation size, clipping the menu at a half-width seam.
-    const ui = document.getElementById('ui-root');
-    if (this.virtualLandscape) {
-      const W = window.innerWidth, H = window.innerHeight;
-      app.style.width = `${H}px`;
-      app.style.height = `${W}px`;
-      app.style.transformOrigin = '0 0';
-      app.style.transform = `translate(0px, ${H}px) rotate(-90deg)`;
-      if (ui) { ui.style.width = `${H}px`; ui.style.height = `${W}px`; }
-    } else {
-      app.style.width = '';
-      app.style.height = '';
-      app.style.transform = '';
-      app.style.transformOrigin = '';
-      if (ui) { ui.style.width = ''; ui.style.height = ''; }
-    }
   }
 
   // ================= menu =================
@@ -989,7 +956,7 @@ export class Game {
       const cs = app ? getComputedStyle(app) : null;
       el.textContent = [
         `inner ${innerWidth}×${innerHeight} vv ${vv ? Math.round(vv.width) + '×' + Math.round(vv.height) : '—'} dpr ${devicePixelRatio}`,
-        `rotated ${document.body.classList.contains('rotated')} vl ${this.virtualLandscape}`,
+        `rotated ${document.body.classList.contains('rotated')} side ${this.orientation.side} angle ${this.orientation.angle} compact ${this.orientation.compact}`,
         `transform ${cs ? cs.transform : '—'} ${cs ? cs.transformOrigin : ''}`,
         rect('#app'), rect('#ui-root'), rect('.menu-screen'), rect('#game-canvas'),
         `lw ${getComputedStyle(document.documentElement).getPropertyValue('--lw').trim()}`,
