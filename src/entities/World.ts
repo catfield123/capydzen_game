@@ -221,9 +221,11 @@ export class World {
   }
 
   private scatterGrass(): void {
-    const count = 2600;
-    const geo = new THREE.ConeGeometry(0.1, 0.62, 4);
-    geo.translate(0, 0.31, 0);
+    // Fewer, taller, more tilted blades — a regular cone lattice reads as
+    // a checkerboard; variance is what sells "grass".
+    const count = 1500;
+    const geo = new THREE.ConeGeometry(0.08, 0.85, 4);
+    geo.translate(0, 0.42, 0);
     const material = makeGrassWindMaterial();
     this.grassMat = material;
     const inst = new THREE.InstancedMesh(geo, material, count);
@@ -242,13 +244,13 @@ export class World {
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
       if (Math.hypot(x - POND.x, z - POND.z) < POND.r + 1) continue;
-      e.set((Math.random() - 0.5) * 0.35, Math.random() * Math.PI, (Math.random() - 0.5) * 0.35);
+      e.set((Math.random() - 0.5) * 0.9, Math.random() * Math.PI, (Math.random() - 0.5) * 0.9);
       q.setFromEuler(e);
-      const s = 0.7 + Math.random() * 1.0;
-      m.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(s, s * (0.8 + Math.random() * 0.6), s));
+      const s = 0.8 + Math.random() * 1.1;
+      m.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(s, s * (0.8 + Math.random() * 0.8), s));
       inst.setMatrixAt(placed, m);
-      const shade = 0.78 + Math.random() * 0.5;
-      if (Math.random() < 0.12) {
+      const shade = 0.7 + Math.random() * 0.65;
+      if (Math.random() < 0.2) {
         // Warm dry-grass accents.
         col.setRGB(0.45 * shade, 0.66 * shade, 0.22 * shade);
       } else {
