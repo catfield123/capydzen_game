@@ -457,6 +457,10 @@ export function createXpOrb(): THREE.Group {
 
 export function createTree(scale = 1): THREE.Group {
   const g = new THREE.Group();
+  // Sun is at (+x,+z): fake shadows fall to (-x,-z).
+  const shadow = makeBlobShadow(1.6);
+  shadow.position.set(-0.5, 0.02, -0.35);
+  g.add(shadow);
   g.add(part(cyl(5), mat(0x7a5230), 0.28, 1.7, 0.28, 0, 0.85, 0));
   const greens = [0x4e9e3f, 0x5fb04a, 0x468f3a];
   const foliage = part(ico(1), mat(greens[Math.floor(Math.random() * greens.length)]), 1.5, 1.3, 1.5, 0, 2.3, 0);
@@ -469,6 +473,9 @@ export function createTree(scale = 1): THREE.Group {
 
 export function createRock(scale = 1): THREE.Group {
   const g = new THREE.Group();
+  const shadow = makeBlobShadow(1.2);
+  shadow.position.set(-0.4, 0.02, -0.3);
+  g.add(shadow);
   const r = part(ico(0), mat(0x8d9294), 1, 0.7, 0.9, 0, 0.35, 0);
   r.rotation.set(Math.random(), Math.random() * Math.PI, Math.random() * 0.4);
   g.add(r);
@@ -479,6 +486,9 @@ export function createRock(scale = 1): THREE.Group {
 
 export function createCattail(): THREE.Group {
   const g = new THREE.Group();
+  const shadow = makeBlobShadow(0.45);
+  shadow.position.set(-0.2, 0.02, -0.15);
+  g.add(shadow);
   g.add(part(cyl(4), mat(0x5e8f3f), 0.035, 1.5, 0.035, 0, 0.75, 0));
   g.add(part(cyl(5), mat(0x6e4a26), 0.09, 0.4, 0.09, 0, 1.55, 0));
   return g;

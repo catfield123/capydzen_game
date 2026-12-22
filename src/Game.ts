@@ -212,6 +212,11 @@ export class Game {
       // on hybrid laptops; on phones it is ignored anyway.
       powerPreference: 'default',
     });
+    // Cheap "HDR feel": ACES filmic + sRGB output — no extra passes,
+    // just better contrast on the flat-shaded palette.
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     const { width: lw, height: lh } = this.orientation.logicalSize();
     this.rig = new CameraRig(lw / lh);
     this.scene.add(this.enemyGroup, this.pickupGroup, this.ringGroup, this.towerGroup, this.shotGroup);
@@ -2344,6 +2349,9 @@ export class Game {
     this.renderer.setPixelRatio(tiers[this.qualityTier]);
     this.particleScale = [1, 0.7, 0.5, 0.35][this.qualityTier];
     this.rig.setShakeEnabled(this.qualityTier < 3);
+    // Vegetation detail follows the tier too (instanced counts are cheap
+    // to trim; no rebuild needed).
+    this.world?.setQuality(this.qualityTier);
   }
 
   private updateMenu(dt: number): void {

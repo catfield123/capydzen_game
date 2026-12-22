@@ -24,6 +24,10 @@ export class World {
   group = new THREE.Group();
   private clouds: THREE.Group[] = [];
   private grassMat: THREE.MeshLambertMaterial | null = null;
+  private grassInst: THREE.InstancedMesh | null = null;
+  private flowerInst: THREE.InstancedMesh | null = null;
+  private baseGrassCount = 0;
+  private baseFlowerCount = 0;
   private water: THREE.Mesh | null = null;
   private waterGlow: THREE.Mesh | null = null;
   private time = 0;
@@ -34,20 +38,24 @@ export class World {
     scene.add(this.group);
 
     // ---------- sky & fog ----------
-    const skyColor = new THREE.Color(0x9fd7e8);
-    scene.background = skyColor;
-    scene.fog = new THREE.Fog(skyColor, 70, 150);
+    // Procedural vertical-gradient sky (one tiny canvas texture, no file).
+    scene.background = makeSkyTexture();
+    scene.fog = new THREE.Fog(0x9fd7e8, 60, 130);
 
     // ---------- lights ----------
-    const hemi = new THREE.HemisphereLight(0xcfeaff, 0x5e8f4a, 1.05);
+    const hemi = new THREE.HemisphereLight(0xcfeaff, 0x5e8f4a, 1.15);
     scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff2d8, 1.7);
+    const sun = new THREE.DirectionalLight(0xfff2d8, 1.8);
     sun.position.set(35, 60, 22);
     scene.add(sun);
+    // Cool fill from the opposite side so shadowed faces stay readable.
+    const fill = new THREE.DirectionalLight(0xbfe3ff, 0.35);
+    fill.position.set(-30, 25, -15);
+    scene.add(fill);
 
     // ---------- ground ----------
     const groundGeo = new THREE.CircleGeometry(90, 56);
-    const ground = new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ color: 0x77b34d }));
+    const ground = new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ color: 0xffffff, map: makeGroundTexture() }));
     ground.rotation.x = -Math.PI / 2;
     this.group.add(ground);
 
@@ -163,12 +171,14 @@ export class World {
   }
 
   private scatterGrass(): void {
-    const count = 1700;
+    const count = 2600;
     const geo = new THREE.ConeGeometry(0.1, 0.62, 4);
     geo.translate(0, 0.31, 0);
     const material = makeGrassWindMaterial();
     this.grassMat = material;
     const inst = new THREE.InstancedMesh(geo, material, count);
+    this.grassInst = inst;
+    this.baseGrassCount = count;
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const e = new THREE.Euler();
@@ -187,8 +197,13 @@ export class World {
       const s = 0.7 + Math.random() * 1.0;
       m.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(s, s * (0.8 + Math.random() * 0.6), s));
       inst.setMatrixAt(placed, m);
-      const shade = 0.8 + Math.random() * 0.4;
-      col.setRGB(0.33 * shade, 0.64 * shade, 0.24 * shade);
+      const shade = 0.78 + Math.random() * 0.5;
+      if (Math.random() < 0.12) {
+        // Warm dry-grass accents.
+        col.setRGB(0.45 * shade, 0.66 * shade, 0.22 * shade);
+      } else {
+        col.setRGB(0.33 * shade, 0.64 * shade, 0.24 * shade);
+      }
       inst.setColorAt(placed, col);
       placed++;
     }
@@ -204,9 +219,12 @@ export class World {
     geo.translate(0, 0.22, 0);
     const material = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
     const inst = new THREE.InstancedMesh(geo, material, count);
+    this.flowerInst = inst;
+    this.baseFlowerCount = count;
     const m = new THREE.Matrix4();
     const col = new THREE.Color();
     const palette = [0xffe066, 0xff8fb3, 0xffffff, 0xb39dff, 0xffab5e];
+    const positions: { x: number; z: number }[] = [];
     let placed = 0;
     let attempts = 0;
     while (placed < count && attempts < count * 4) {
@@ -220,12 +238,30 @@ export class World {
       inst.setMatrixAt(placed, m);
       col.set(palette[Math.floor(Math.random() * palette.length)]);
       inst.setColorAt(placed, col);
+      positions.push({ x, z });
       placed++;
     }
     inst.count = placed;
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     this.group.add(inst);
+    // Tiny green stems under the heads (one extra instanced draw call).
+    if (positions.length) {
+      const stemGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.22, 5);
+      stemGeo.translate(0, 0.11, 0);
+      const stems = new THREE.InstancedMesh(stemGeo, new THREE.MeshLambertMaterial({ color: 0x4e9e3f, flatShading: true }), positions.length);
+      positions.forEach((p, i) => stems.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p.x, 0, p.z)));
+      stems.instanceMatrix.needsUpdate = true;
+      this.group.add(stems);
+    }
+  }
+
+  /** Quality tier: trim instanced vegetation and thin out clouds. */
+  setQuality(tier: number): void {
+    const grassF = [1, 0.85, 0.6, 0.4][Math.min(3, tier)];
+    if (this.grassInst) this.grassInst.count = Math.max(1, Math.floor(this.baseGrassCount * grassF));
+    if (this.flowerInst) this.flowerInst.count = Math.max(1, Math.floor(this.baseFlowerCount * grassF));
+    this.clouds.forEach((c, i) => { c.visible = tier < 2 || i % 2 === 0; });
   }
 
   update(dt: number): void {
@@ -271,4 +307,52 @@ export class World {
       hp.s.scale.setScalar(0.55 + fade * 0.35);
     }
   }
+}
+
+/** Vertical-gradient sky texture (procedural, 0 file weight). */
+function makeSkyTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 16; c.height = 256;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, '#5db9e6');
+  g.addColorStop(0.55, '#9fd7e8');
+  g.addColorStop(1, '#d8f2f4');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 16, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Ground texture: soft blotches + speckle so the meadow is not a flat
+ * colour. One 512² canvas texture, generated at boot — no file weight.
+ */
+function makeGroundTexture(): THREE.CanvasTexture {
+  const S = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#77b34d';
+  ctx.fillRect(0, 0, S, S);
+  for (let i = 0; i < 260; i++) {
+    const x = Math.random() * S, y = Math.random() * S;
+    const r = 14 + Math.random() * 42;
+    const warm = Math.random() < 0.35;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, warm ? 'rgba(140,180,80,0.20)' : 'rgba(90,150,60,0.20)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = 0; i < 900; i++) {
+    ctx.fillStyle = Math.random() < 0.5 ? 'rgba(60,120,40,0.12)' : 'rgba(170,210,110,0.10)';
+    ctx.fillRect(Math.random() * S, Math.random() * S, 2, 2);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
