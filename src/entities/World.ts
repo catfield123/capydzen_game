@@ -86,7 +86,7 @@ export class World {
     sun.shadow.camera.top = 48;
     sun.shadow.camera.bottom = -48;
     sun.shadow.camera.near = 10;
-    sun.shadow.camera.far = 160;
+    sun.shadow.camera.far = 220;
     sun.shadow.bias = -0.001;
     sun.shadow.normalBias = 0.03;
     this.sun = sun;
@@ -103,7 +103,7 @@ export class World {
 
     // ---------- ground ----------
     const groundGeo = new THREE.CircleGeometry(90, 56);
-    const ground = new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ color: 0x77b34d }));
+    const ground = new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ color: 0x6aa843 }));
     ground.receiveShadow = true;
     ground.rotation.x = -Math.PI / 2;
     this.group.add(ground);
@@ -352,7 +352,7 @@ export class World {
     const daylight = Math.max(0, Math.min(1, (sunY + 0.15) / 0.5)); // 0 night .. 1 day
     if (this.sun) {
       this.sun.position.set(Math.cos(a) * 60, Math.max(25, sunY * 55 + 10), 25);
-      this.sun.intensity = 0.5 + daylight * 1.4;
+      this.sun.intensity = 0.5 + daylight * 1.05;
       // Dawn/dusk orange -> day white -> night moon blue.
       this.tmpColor.setHex(0xfff2d8);
       if (sunY < 0.45 && daylight > 0.05) this.tmpColor.lerp(new THREE.Color(0xffb27a), 1 - daylight * 0.5);
@@ -360,7 +360,7 @@ export class World {
       this.sun.color.copy(this.tmpColor);
     }
     if (this.hemi) {
-      this.hemi.intensity = 0.8 + daylight * 0.35;
+      this.hemi.intensity = 0.8 + daylight * 0.3;
       this.hemi.color.setHex(0xcfeaff).lerp(new THREE.Color(0x8fa8c8), 1 - daylight);
       this.hemi.groundColor.setHex(0x5e8f4a).lerp(new THREE.Color(0x2a3a22), 1 - daylight);
     }

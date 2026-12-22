@@ -49,6 +49,8 @@ export class Tower {
 
   constructor() {
     this.rig = createZenTower();
+    // Real shadow-map casting (top tier only).
+    this.rig.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).castShadow = true; });
     this.state = { ...TOWER_BASE };
     this.bar = createHpBar(2.0, 0.26, 4.1, 'enemy');
     this.bar.group.visible = false;

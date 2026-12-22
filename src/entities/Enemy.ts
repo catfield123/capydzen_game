@@ -128,6 +128,8 @@ export class Enemy {
       : type === 'leech' ? createLeech()
       : type === 'duck' ? createDuck()
       : createHedgehog();
+    // Real shadow-map casting (top tier only; shadow pass is the cost).
+    this.rig.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).castShadow = true; });
     this.stats = { ...ENEMY_BASE[type] };
     this.rig.group.visible = false;
     this.collectMaterials();
