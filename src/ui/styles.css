@@ -125,6 +125,23 @@ body.event-rain #rain-fx::before { animation: rain-slide 0.45s linear infinite; 
   to { transform: translate3d(-36px, 240px, 0); }
 }
 
+/* --- off-screen threat indicators --- */
+#threat-layer {
+  position: absolute; inset: 0; pointer-events: none; z-index: 4;
+}
+.threat-arrow {
+  position: absolute; transform: translate(-50%, -50%);
+  font-size: 17px; line-height: 1; padding: 4px 6px;
+  background: rgba(0,0,0,0.45); border: 1px solid rgba(255,255,255,0.35);
+  border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+}
+
+/* --- first-run tutorial objective strip --- */
+.hud-tutorial {
+  margin-top: 4px; font-size: 12px; font-weight: 700; text-align: center;
+  color: #ffe9a8; text-shadow: 0 1px 4px rgba(0,0,0,0.6);
+}
+
 /* --- skill button (build system) --- */
 #skill-btn {
   position: absolute;

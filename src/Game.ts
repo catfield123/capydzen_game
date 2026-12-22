@@ -52,6 +52,8 @@ const COMBO_WINDOW = 2.5;
 // Event waves rotate every 4th wave from wave 4 (docs/ROADMAP.md 2.1).
 const EVENTS = ['swarm', 'rain', 'festival'] as const;
 type EventType = (typeof EVENTS)[number];
+// First-run practice objectives (HUD strip, in order).
+const TUT_KEYS = ['tut_fruit', 'tut_dash', 'tut_wave1', 'tut_skill'] as const;
 
 export class Game {
   // three
@@ -164,6 +166,14 @@ export class Game {
   dailyMode = false;
   dailyNewRecord = false;
   private rng: (() => number) | null = null;
+  // ---- first-run practice objectives ----
+  private tutorialActive = false;
+  private tutorialStep = 0;
+  // ---- threat indicators (off-screen danger arrows) ----
+  private threatPool: HTMLElement[] = [];
+  private threatTmp = new THREE.Vector3();
+  // ---- build resonances (3+ cards of one tag) ----
+  private resonanceNotified = new Set<Tag>();
   private waveSpawned = 0;
   private tutorialHold = false;
   private hintHold = false;
@@ -379,6 +389,7 @@ export class Game {
   goToMenu(): void {
     this.state = 'menu';
     this.dying = false;
+    this.clearThreatIndicators();
     this.ui.hideOverlay();
     this.ui.hideHud();
     this.clearEntities();
@@ -433,6 +444,10 @@ export class Game {
     this.mechanicOffered = false;
     this.puddleDash = null;
     this.eventCount = 0;
+    this.tutorialActive = this.save.runs === 0;
+    this.tutorialStep = 0;
+    this.resonanceNotified = new Set();
+    this.clearThreatIndicators();
     this.clearSkillEntities();
     this.input.setSkillIcon(null);
     this.ui.setBuildChips([]);
@@ -476,6 +491,7 @@ export class Game {
     this.phase = 'intro';
     this.phaseTimer = 7;
     this.ui.showHud();
+    this.ui.setTutorialStep(this.tutorialActive ? TUT_KEYS[0] : null);
     this.sfx.uiClick();
 
     // First run: blocking tutorial cards for the core mechanics.
@@ -547,6 +563,7 @@ export class Game {
     this.sfx.levelUp();
     this.platform.hapticNotify('success');
     if (def.kind === 'mechanic') this.toast(`${def.icon} ${t(`up_${id}_name`)}`);
+    this.checkResonances();
     this.refreshBuildChips();
 
     if (this.pendingLevelUps > 0) {
@@ -565,6 +582,7 @@ export class Game {
     this.pendingLevelUps = Math.max(0, this.pendingLevelUps - 1);
     const def = skillById(id);
     this.input.setSkillIcon(def.icon);
+    if (this.tutorialActive && this.tutorialStep === 3) this.tutorialAdvance();
     this.sfx.levelUp();
     this.platform.hapticNotify('success');
     if (this.capybara) {
@@ -688,6 +706,10 @@ export class Game {
       if (def) chips.push({ icon: def.icon, lv: n > 1 ? n : undefined });
     }
     if (this.runSkill) chips.push({ icon: skillById(this.runSkill).icon, lv: this.skillLevel });
+    const tagIcons: Record<Tag, string> = { zen: '☯', dash: '💨', harvest: '🍊', vitality: '🛡️' };
+    for (const tag of ['zen', 'dash', 'harvest', 'vitality'] as Tag[]) {
+      if (this.resonanceActive(tag)) chips.push({ icon: tagIcons[tag], lv: undefined });
+    }
     this.ui.setBuildChips(chips);
   }
 
@@ -741,13 +763,127 @@ export class Game {
     return this.rng ? this.rng() : Math.random();
   }
 
+  private dateKeyOf(d: Date): string {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
   private recordDaily(): void {
-    const k = todayKey();
-    const prev = this.save.dailyBest[k] ?? 0;
+    const key = todayKey();
+    const prev = this.save.dailyBest[key] ?? 0;
     if (this.score > prev) {
-      this.save.dailyBest[k] = this.score;
+      this.save.dailyBest[key] = this.score;
       this.dailyNewRecord = true;
     }
+    // Streak: played yesterday -> +1, new day after a gap -> reset to 1,
+    // same day -> keep.
+    const yesterday = this.dateKeyOf(new Date(Date.now() - 86400000));
+    if (this.save.lastDailyKey === yesterday) this.save.dailyStreak++;
+    else if (this.save.lastDailyKey !== key) this.save.dailyStreak = 1;
+    this.save.lastDailyKey = key;
+  }
+
+  /** How many upgrade cards of one archetype tag this run holds. */
+  private resonanceCount(tag: Tag): number {
+    let n = 0;
+    for (const [id, lvl] of Object.entries(this.upgradeLevels)) {
+      if (id.startsWith('skill:')) continue;
+      const def = UPGRADES.find((u) => u.id === id);
+      if (def && def.tag === tag) n += lvl;
+    }
+    return n;
+  }
+
+  private resonanceActive(tag: Tag): boolean {
+    return this.resonanceCount(tag) >= 3;
+  }
+
+  /** Toast + apply side-effects the first time a resonance lights up. */
+  private checkResonances(): void {
+    for (const tag of ['zen', 'dash', 'harvest', 'vitality'] as Tag[]) {
+      if (this.resonanceActive(tag) && !this.resonanceNotified.has(tag)) {
+        this.resonanceNotified.add(tag);
+        this.toast(t('resonance_' + tag));
+        this.sfx.levelUp();
+      }
+    }
+    // Vitality resonance grants longer post-hit invulnerability.
+    if (this.resonanceActive('vitality') && this.stats.contactInvuln < 1.2) {
+      this.stats.contactInvuln = 1.2;
+    }
+  }
+
+  private dashDamage(): number {
+    return this.stats.dashDamage * (this.resonanceActive('dash') ? 1.25 : 1);
+  }
+
+  /** First-run practice objectives (HUD strip, advances on real actions). */
+  private tutorialAdvance(): void {
+    if (!this.tutorialActive) return;
+    this.tutorialStep++;
+    if (this.tutorialStep >= 4) {
+      this.tutorialActive = false;
+      this.ui.setTutorialStep(null);
+    } else {
+      this.ui.setTutorialStep(TUT_KEYS[this.tutorialStep]);
+    }
+  }
+
+  private ensureThreatPool(): HTMLElement[] {
+    if (this.threatPool.length) return this.threatPool;
+    const layer = document.getElementById('threat-layer');
+    if (!layer) return this.threatPool;
+    for (let i = 0; i < 8; i++) {
+      const el = document.createElement('div');
+      el.className = 'threat-arrow';
+      el.style.display = 'none';
+      layer.appendChild(el);
+      this.threatPool.push(el);
+    }
+    return this.threatPool;
+  }
+
+  private clearThreatIndicators(): void {
+    for (const el of this.threatPool) el.style.display = 'none';
+  }
+
+  /** Off-screen danger arrows for wasps/crocs/snappers/ducks, totems and shots. */
+  private updateThreatIndicators(): void {
+    const capy = this.capybara;
+    const pool = this.ensureThreatPool();
+    if (!capy || this.state !== 'playing' || !pool.length) { this.clearThreatIndicators(); return; }
+    const app = document.getElementById('app');
+    const w = app?.clientWidth ?? window.innerWidth;
+    const h = app?.clientHeight ?? window.innerHeight;
+    type Cand = { pos: THREE.Vector3; icon: string; dist: number };
+    const cand: Cand[] = [];
+    const push = (pos: THREE.Vector3, icon: string) => {
+      cand.push({ pos, icon, dist: Math.hypot(pos.x - capy.pos.x, pos.z - capy.pos.z) });
+    };
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      if (e.type === 'wasp') push(e.pos, '🐝');
+      else if (e.type === 'croc') push(e.pos, '🐊');
+      else if (e.type === 'snapper') push(e.pos, '🐢');
+      else if (e.type === 'duck') push(e.pos, '🦆');
+    }
+    for (const t of this.towers) if (t.alive) push(t.pos, '🗼');
+    for (const s of this.shots) if (s.alive) push(s.pos, '💥');
+    cand.sort((a, b) => a.dist - b.dist);
+    let shown = 0;
+    for (const c of cand) {
+      if (shown >= pool.length) break;
+      const v = this.threatTmp.copy(c.pos).project(this.rig.camera);
+      if (v.z > 1) continue; // behind the camera
+      if (Math.abs(v.x) <= 0.9 && Math.abs(v.y) <= 0.88) continue; // on screen
+      const cx = Math.max(-0.92, Math.min(0.92, v.x));
+      const cy = Math.max(-0.88, Math.min(0.88, v.y));
+      const el = pool[shown++];
+      el.textContent = c.icon;
+      el.style.display = '';
+      el.style.left = `${((cx * 0.5 + 0.5) * w).toFixed(1)}px`;
+      el.style.top = `${((-cy * 0.5 + 0.5) * h).toFixed(1)}px`;
+    }
+    for (let i = shown; i < pool.length; i++) pool[i].style.display = 'none';
   }
 
   /** Shop: unlock a skill into the draft pool (meta oranges). */
@@ -1489,6 +1625,8 @@ export class Game {
   }
 
   private waveCleared(): void {
+    const completedWave = this.wave;
+    if (this.tutorialActive && this.tutorialStep === 2 && completedWave === 1) this.tutorialAdvance();
     this.addScore(this.wave * 20);
     this.runOranges += 5;
     this.ui.showBanner(t('banner_wave_cleared'));
@@ -1525,6 +1663,7 @@ export class Game {
     this.spawnRing(capy.pos, capy.stats.auraRadius, 0.3, 0x9dffc8, 0.55);
 
     const r = capy.stats.auraRadius;
+    const auraDmg = capy.stats.auraDamage * (this.resonanceActive('zen') ? 1.25 : 1);
     let hitAny = false;
     for (const e of [...this.enemies]) {
       const dx = e.pos.x - capy.pos.x;
@@ -1534,7 +1673,7 @@ export class Game {
       const dir = new THREE.Vector3(dx, 0, dz).normalize();
       // Hedgehog: the pulse pops the spike ball open (full damage).
       if (e.type === 'hedgehog' && e.hedgeState === 'curl') e.uncurl();
-      this.damageEnemy(e, capy.stats.auraDamage, dir);
+      this.damageEnemy(e, auraDmg, dir);
       // Static Field mechanic: aura pulses stun flyers.
       if (capy.stats.auraStun > 0 && (e.type === 'mosquito' || e.type === 'wasp')) {
         e.stunTimer = Math.max(e.stunTimer, capy.stats.auraStun);
@@ -1569,7 +1708,7 @@ export class Game {
       const dz = t.pos.z - capy.pos.z;
       const d = Math.hypot(dx, dz);
       if (d > r + t.state.radius) continue;
-      this.damageTower(t, capy.stats.auraDamage);
+      this.damageTower(t, auraDmg);
       hitAny = true;
     }
     this.sfx.pulse();
@@ -2112,6 +2251,7 @@ export class Game {
 
   private finalizeGameOver(): void {
     this.state = 'gameover';
+    this.clearThreatIndicators();
     const newRecord = this.score > this.save.bestScore;
     if (newRecord) this.save.bestScore = this.score;
     if (this.runTime > this.save.bestTime) this.save.bestTime = this.runTime;
@@ -2131,7 +2271,23 @@ export class Game {
       daily: this.dailyMode,
       dailyBest: this.save.dailyBest[todayKey()] ?? this.score,
       dailyNew: this.dailyNewRecord,
+      dailyStreak: this.dailyMode ? this.save.dailyStreak : undefined,
+      tip: this.resultTip(),
     });
+  }
+
+  /** One-line "what to try next" for the gameover screen. */
+  private resultTip(): string {
+    if (this.wave <= 2) return t('tip_wave1');
+    if (!this.runSkill) return t('tip_noskill');
+    switch (this.runSkill) {
+      case 'zenwave': return t('tip_zenwave');
+      case 'vortex': return t('tip_vortex');
+      case 'puddle': return t('tip_puddle');
+      case 'shield': return t('tip_shield');
+      case 'breath': return t('tip_breath');
+      default: return t('tip_default');
+    }
   }
 
   // ================= main update =================
@@ -2209,7 +2365,7 @@ export class Game {
 
     // Hint/tutorial cards up — freeze the world behind them (before pause,
     // so the forced card can't be dismissed by pausing over it).
-    if (this.tutorialHold || this.hintHold) return;
+    if (this.tutorialHold || this.hintHold) { this.clearThreatIndicators(); return; }
 
     // Pause key.
     if (this.input.consumePause()) { this.togglePause(); return; }
@@ -2219,7 +2375,9 @@ export class Game {
 
       // Dash.
       if (this.input.consumeDash()) {
-        if (capy.tryDash(this.input.move)) { /* juice via event */ }
+        if (capy.tryDash(this.input.move)) {
+          if (this.tutorialActive && this.tutorialStep === 1) this.tutorialAdvance();
+        }
       }
 
       // Active skill (E key / skill button).
@@ -2277,7 +2435,7 @@ export class Game {
               this.floatText.spawn(e.pos, 'clang!', '#d9c9a3', 0.9);
               continue;
             }
-            this.damageEnemy(e, capy.stats.dashDamage, capy.dashDir);
+            this.damageEnemy(e, this.dashDamage(), capy.dashDir);
             // Paw Vortex mechanic: rammed enemies get knocked flying.
             if (this.stats.pawVortex && e.alive) e.kb.addScaledVector(capy.dashDir, 6);
             this.time.hitStop(0.03);
@@ -2289,7 +2447,7 @@ export class Game {
           const d = Math.hypot(t.pos.x - capy.pos.x, t.pos.z - capy.pos.z);
           if (d < t.state.radius + capy.radius + 0.4) {
             this.dashTowerHits.add(t);
-            this.damageTower(t, capy.stats.dashDamage);
+            this.damageTower(t, this.dashDamage());
             this.time.hitStop(0.03);
             this.rig.addTrauma(0.25);
           }
@@ -2348,6 +2506,7 @@ export class Game {
 
     // Camera & FX.
     this.rig.follow(capy.pos, capy.vel, rawDt, false, this.arenaRadius());
+    this.updateThreatIndicators();
     this.particles.update(dt);
     this.updateRings(dt);
     this.world.update(rawDt);
@@ -2431,17 +2590,19 @@ export class Game {
     }
     // Fruit.
     this.fruits++;
+    if (this.tutorialActive && this.tutorialStep === 0) this.tutorialAdvance();
     // Lucky Orange mechanic: chance to triple the fruit value.
     const lucky = this.stats.luckyChance > 0 && Math.random() < this.stats.luckyChance;
     // Festival event: every fruit is worth double.
     const fest = this.eventWave === 'festival';
     let fruitValue = p.def.value * (lucky ? 3 : 1) * (fest ? 2 : 1);
+    if (this.resonanceActive('harvest')) fruitValue *= 1.25;
     // Melon Love mechanic: melons are worth +2 extra fruit.
     if (p.kind === 'melon' && this.stats.melonLove) fruitValue += 2;
     this.runOranges += fruitValue;
     this.harmony = Math.min(100, this.harmony + p.def.harmony * (this.stats.zenMaestro ? 1.3 : 1) * (this.breathTimer > 0 ? 2 : 1));
     capy.heal(p.def.heal);
-    this.addScore(10 * this.stats.fruitValue * p.def.value * (fest ? 2 : 1));
+    this.addScore(10 * this.stats.fruitValue * p.def.value * (fest ? 2 : 1) * (this.resonanceActive('harvest') ? 1.25 : 1));
     this.particles.burst(p.pos.clone(), {
       count: Math.round((p.kind === 'melon' ? 22 : 12) * this.particleScale),
       color: p.kind === 'melon' ? 0x5fd35e : 0xffa63e, color2: 0xffe28a,

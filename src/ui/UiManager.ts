@@ -15,6 +15,8 @@ interface RunSummary {
   daily?: boolean;
   dailyBest?: number;
   dailyNew?: boolean;
+  dailyStreak?: number;
+  tip?: string;
 }
 
 export interface HudSnapshot {
@@ -166,6 +168,7 @@ export class UiManager {
           <div class="hud-wave" data-wave></div>
           <div class="hud-timer" data-timer>0:00</div>
           <div class="hud-phase" data-phase></div>
+          <div class="hud-tutorial" data-tutorial></div>
         </div>
         <div class="hud-right">
           <div class="hud-score" data-score>0</div>
@@ -192,6 +195,7 @@ export class UiManager {
     this.waveLabel = el.querySelector('[data-wave]') as HTMLElement;
     this.timerLabel = el.querySelector('[data-timer]') as HTMLElement;
     this.phaseLabel = el.querySelector('[data-phase]') as HTMLElement;
+    this.tutorialEl = el.querySelector('[data-tutorial]') as HTMLElement;
     this.scoreLabel = el.querySelector('[data-score]') as HTMLElement;
     this.comboLabel = el.querySelector('[data-combo]') as HTMLElement;
     this.orangeLabel = el.querySelector('[data-oranges]') as HTMLElement;
@@ -208,6 +212,21 @@ export class UiManager {
 
   private chipsEl!: HTMLElement;
   private lastHudMs = 0;
+
+  /** Build chips as HTML (gameover recap). */
+  private buildChipsHtml(): string {
+    const g = this.game;
+    const chips: string[] = [];
+    for (const [id, n] of Object.entries(g.upgradeLevels)) {
+      if (id.startsWith('skill:')) continue;
+      const def = UPGRADES.find((u) => u.id === id);
+      if (def) chips.push(`<span class="hud-chip" title="${t(`up_${id}_name`)}">${def.icon}${n > 1 ? `<span class="lv">Lv${n}</span>` : ''}</span>`);
+    }
+    if (g.runSkill) {
+      chips.push(`<span class="hud-chip" title="${t(`skill_${g.runSkill}_name`)}">${skillById(g.runSkill).icon}<span class="lv">Lv${g.skillLevel}</span></span>`);
+    }
+    return chips.length ? `<div class="hud-chips" style="justify-content:center;max-width:none;margin-bottom:10px">${chips.join('')}</div>` : '';
+  }
 
   /** Render the run's build as small icon chips under the HUD bars. */
   setBuildChips(chips: { icon: string; lv?: number }[]): void {
@@ -581,6 +600,15 @@ export class UiManager {
 
   hideOverlay(): void { this.clearOverlay(); }
 
+  private tutorialEl!: HTMLElement;
+
+  /** First-run objective strip (practice, not just cards). */
+  setTutorialStep(key: string | null): void {
+    if (!this.tutorialEl) return;
+    if (!key) { this.tutorialEl.textContent = ''; this.tutorialEl.style.display = 'none'; }
+    else { this.tutorialEl.textContent = '🎯 ' + t(key); this.tutorialEl.style.display = ''; }
+  }
+
   showGameOver(sum: RunSummary): void {
     const fmtTime = `${Math.floor(sum.time / 60)}:${String(Math.floor(sum.time % 60)).padStart(2, '0')}`;
     const el = this.makeOverlay(`
@@ -589,6 +617,9 @@ export class UiManager {
         <div class="upgrade-sub" data-k="go_subtitle" style="margin-bottom:8px"></div>
         ${sum.newRecord ? `<div class="go-newrecord" data-k="go_newrecord"></div>` : ''}
         ${sum.daily ? `<div class="go-newrecord" style="${sum.dailyNew ? '' : 'opacity:0.75'}">${sum.dailyNew ? t('daily_new') : t('daily_record', { n: sum.dailyBest ?? sum.score })}</div>` : ''}
+        ${sum.daily && (sum.dailyStreak ?? 0) > 1 ? `<div class="go-newrecord" style="opacity:0.85">${t('daily_streak', { n: sum.dailyStreak! })}</div>` : ''}
+        ${sum.tip ? `<div class="upgrade-sub" style="margin-bottom:8px">${sum.tip}</div>` : ''}
+        ${this.buildChipsHtml()}
         <div class="go-score-final">${sum.score}</div>
         <div class="upgrade-sub" style="margin-bottom:2px" data-k="go_score"></div>
         <div class="go-stats">

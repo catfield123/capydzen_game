@@ -21,6 +21,8 @@ export interface SaveData {
   ownedPerks: string[];
   ownedSkills: string[]; // shop-unlocked skills (shield/breath/...)
   dailyBest: Record<string, number>; // daily challenge best score per local date
+  dailyStreak: number; // consecutive days with a daily run
+  lastDailyKey: string; // local date of the last daily run ('' = never)
   seenHints: string[];
   settings: SaveSettings;
 }
@@ -38,6 +40,8 @@ export const DEFAULT_SAVE: SaveData = {
   ownedPerks: [],
   ownedSkills: [],
   dailyBest: {},
+  dailyStreak: 0,
+  lastDailyKey: '',
   settings: { lang: 'ru', sfx: true, music: true, haptics: true },
 };
 
