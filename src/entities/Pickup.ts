@@ -39,6 +39,12 @@ export class Pickup {
       const sh = makeBlobShadow(kind === 'melon' ? 0.55 : 0.4);
       this.group.add(sh);
     }
+    // Real shadow-map casting (top tier only); blob shadow covers lower tiers.
+    // Skip the blob-shadow plane itself (it would cast a square).
+    this.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && !(m.material as THREE.MeshBasicMaterial).map) m.castShadow = true;
+    });
     this.baseY = kind === 'xp' ? 0.55 : kind === 'melon' ? 0.5 : 0.42;
     this.group.visible = false;
   }

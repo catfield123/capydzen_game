@@ -345,7 +345,7 @@ export class World {
 
   /** Day/night cycle: sun rides the sky, colours follow. */
   private updateDayNight(dt: number): number {
-    const DAY_CYCLE_S = 120;
+    const DAY_CYCLE_S = 300;
     this.dayT = (this.dayT + dt / DAY_CYCLE_S) % 1;
     const a = this.dayT * Math.PI * 2;
     const sunY = Math.sin(a);
