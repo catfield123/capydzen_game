@@ -100,7 +100,7 @@ export class World {
 
     // ---------- ground ----------
     const groundGeo = new THREE.CircleGeometry(90, 56);
-    const ground = new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ color: 0xffffff, map: makeGroundTexture() }));
+    const ground = new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ color: 0x77b34d }));
     ground.receiveShadow = true;
     ground.rotation.x = -Math.PI / 2;
     this.group.add(ground);
@@ -428,34 +428,3 @@ export class World {
   }
 }
 
-/**
- * Ground texture: soft blotches + speckle so the meadow is not a flat
- * colour. One 512² canvas texture, generated at boot — no file weight.
- */
-function makeGroundTexture(): THREE.CanvasTexture {
-  const S = 512;
-  const c = document.createElement('canvas');
-  c.width = c.height = S;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#77b34d';
-  ctx.fillRect(0, 0, S, S);
-  for (let i = 0; i < 260; i++) {
-    const x = Math.random() * S, y = Math.random() * S;
-    const r = 14 + Math.random() * 42;
-    const warm = Math.random() < 0.35;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, warm ? 'rgba(140,180,80,0.20)' : 'rgba(90,150,60,0.20)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  for (let i = 0; i < 900; i++) {
-    ctx.fillStyle = Math.random() < 0.5 ? 'rgba(60,120,40,0.12)' : 'rgba(170,210,110,0.10)';
-    ctx.fillRect(Math.random() * S, Math.random() * S, 2, 2);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
