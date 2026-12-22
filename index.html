@@ -16,13 +16,14 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='55' r='38' fill='%238b5e3c'/><circle cx='50' cy='22' r='14' fill='%23ff9f2e'/><circle cx='38' cy='52' r='5' fill='%23222'/><circle cx='62' cy='52' r='5' fill='%23222'/><ellipse cx='50' cy='68' rx='14' ry='10' fill='%23a97c50'/></svg>" />
   <!-- Telegram WebApp SDK is injected on demand (see src/platform/telegram.ts);
        keeping it out of <head> means the game boots instantly in a regular browser. -->
-  <script type="module" crossorigin src="./assets/index-BsYvpn9j.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-Dr9WPI2f.css">
+  <script type="module" crossorigin src="./assets/index-BrFL_flv.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-jeGK7dHm.css">
 </head>
 <body>
   <div id="app">
     <canvas id="game-canvas"></canvas>
     <div id="rain-fx" aria-hidden="true"></div>
+    <div id="threat-layer" aria-hidden="true"></div>
     <div id="fx-layer"></div>
     <div id="float-layer"></div>
     <div id="ui-root"></div>
@@ -37,5 +38,33 @@
       <div class="rotate-text">Поверни телефон горизонтально<br><span>Rotate your device</span></div>
     </div>
   </div>
+  <!-- Pre-boot virtual landscape: rotate the loading screen immediately,
+       before the app bundle / Telegram SDK finishes loading. The full
+       OrientationManager (both landscape directions, sensor tracking) takes
+       over once the bundle starts. -->
+  <script>
+    (function () {
+      var tg = !!(window.Telegram && window.Telegram.WebApp) ||
+        /tgWebApp/i.test(location.search + location.hash) ||
+        /Telegram/i.test(navigator.userAgent);
+      if (!tg) return;
+      var W = window.innerWidth, H = window.innerHeight;
+      var portrait = H > W;
+      var rotated = portrait;
+      var lh = rotated ? W : H;
+      if (rotated) {
+        var app = document.getElementById('app');
+        var ui = document.getElementById('ui-root');
+        if (!app) return;
+        document.body.classList.add('rotated');
+        app.style.width = H + 'px';
+        app.style.height = W + 'px';
+        app.style.transformOrigin = '0 0';
+        app.style.transform = 'translate(0px, ' + H + 'px) rotate(-90deg)';
+        if (ui) { ui.style.width = H + 'px'; ui.style.height = W + 'px'; }
+      }
+      if (lh <= 520 && (!rotated ? W > H : true)) document.body.classList.add('landscape-compact');
+    })();
+  </script>
 </body>
 </html>
