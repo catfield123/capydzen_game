@@ -221,11 +221,11 @@ export class World {
   }
 
   private scatterGrass(): void {
-    // Fewer, taller, more tilted blades — a regular cone lattice reads as
-    // a checkerboard; variance is what sells "grass".
+    // Clustered placement: uniform density reads as a lattice, clumps read
+    // as grass. Fewer, taller, more tilted blades, gentler colour contrast.
     const count = 1500;
-    const geo = new THREE.ConeGeometry(0.08, 0.85, 4);
-    geo.translate(0, 0.42, 0);
+    const geo = new THREE.ConeGeometry(0.07, 0.75, 4);
+    geo.translate(0, 0.37, 0);
     const material = makeGrassWindMaterial();
     this.grassMat = material;
     const inst = new THREE.InstancedMesh(geo, material, count);
@@ -236,28 +236,32 @@ export class World {
     const e = new THREE.Euler();
     const col = new THREE.Color();
     let placed = 0;
-    let attempts = 0;
-    while (placed < count && attempts < count * 4) {
-      attempts++;
-      const a = Math.random() * Math.PI * 2;
-      const r = Math.sqrt(Math.random()) * (ARENA_RADIUS + 6);
-      const x = Math.cos(a) * r;
-      const z = Math.sin(a) * r;
-      if (Math.hypot(x - POND.x, z - POND.z) < POND.r + 1) continue;
+    const placeBlade = (x: number, z: number) => {
+      if (placed >= count) return;
+      if (Math.hypot(x - POND.x, z - POND.z) < POND.r + 1) return;
       e.set((Math.random() - 0.5) * 0.9, Math.random() * Math.PI, (Math.random() - 0.5) * 0.9);
       q.setFromEuler(e);
       const s = 0.8 + Math.random() * 1.1;
       m.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(s, s * (0.8 + Math.random() * 0.8), s));
       inst.setMatrixAt(placed, m);
-      const shade = 0.7 + Math.random() * 0.65;
-      if (Math.random() < 0.2) {
-        // Warm dry-grass accents.
+      const shade = 0.85 + Math.random() * 0.3;
+      if (Math.random() < 0.15) {
         col.setRGB(0.45 * shade, 0.66 * shade, 0.22 * shade);
       } else {
         col.setRGB(0.33 * shade, 0.64 * shade, 0.24 * shade);
       }
       inst.setColorAt(placed, col);
       placed++;
+    };
+    // ~160 clumps of 6–14 blades, offset by a gaussian-ish falloff.
+    while (placed < count) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * (ARENA_RADIUS + 6);
+      const cx = Math.cos(a) * r, cz = Math.sin(a) * r;
+      const n = 6 + Math.floor(Math.random() * 9);
+      for (let i = 0; i < n && placed < count; i++) {
+        placeBlade(cx + (Math.random() - 0.5) * 4.4, cz + (Math.random() - 0.5) * 4.4);
+      }
     }
     inst.count = placed;
     inst.instanceMatrix.needsUpdate = true;
