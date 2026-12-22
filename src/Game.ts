@@ -217,6 +217,9 @@ export class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // Real shadows only on the top tier; see applyQualityTier.
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.enabled = true;
     const { width: lw, height: lh } = this.orientation.logicalSize();
     this.rig = new CameraRig(lw / lh);
     this.scene.add(this.enemyGroup, this.pickupGroup, this.ringGroup, this.towerGroup, this.shotGroup);
@@ -2349,6 +2352,9 @@ export class Game {
     this.renderer.setPixelRatio(tiers[this.qualityTier]);
     this.particleScale = [1, 0.7, 0.5, 0.35][this.qualityTier];
     this.rig.setShakeEnabled(this.qualityTier < 3);
+    // Real shadow maps only on the top tier (shadow pass doubles draw cost).
+    this.renderer.shadowMap.enabled = this.qualityTier === 0;
+    this.renderer.shadowMap.needsUpdate = true;
     // Vegetation detail follows the tier too (instanced counts are cheap
     // to trim; no rebuild needed).
     this.world?.setQuality(this.qualityTier);

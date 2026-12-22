@@ -100,6 +100,8 @@ export class Capybara {
   constructor(bus: EventBus, skin: SkinId = 'classic', stats?: CapybaraStats) {
     this.bus = bus;
     this.rig = createCapybara(skin);
+    // Real shadow-map casting (only used on the top quality tier).
+    this.rig.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).castShadow = true; });
     this.stats = stats ?? { ...BASE_STATS };
     this.hp = this.stats.maxHp;
     this.bar = createHpBar(1.7, 0.26, 2.75, 'capy');

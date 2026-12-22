@@ -31,6 +31,14 @@ export class World {
   private water: THREE.Mesh | null = null;
   private waterGlow: THREE.Mesh | null = null;
   private time = 0;
+  // Day/night cycle (120s loop) + fireflies.
+  private dayT = 0.22;
+  private sun: THREE.DirectionalLight | null = null;
+  private hemi: THREE.HemisphereLight | null = null;
+  private skyUniforms: { uTop: { value: THREE.Color }; uMid: { value: THREE.Color }; uBot: { value: THREE.Color } } | null = null;
+  private fireflies: THREE.Points | null = null;
+  private fireflyData: { x: number; z: number; phase: number }[] = [];
+  private fireflyPos: Float32Array | null = null;
   /** Floating "+" sparkles marking the pond as a heal zone. */
   private healPluses: { s: THREE.Sprite; t: number; life: number; x: number; z: number; drift: number }[] = [];
 
@@ -38,24 +46,62 @@ export class World {
     scene.add(this.group);
 
     // ---------- sky & fog ----------
-    // Procedural vertical-gradient sky (one tiny canvas texture, no file).
-    scene.background = makeSkyTexture();
+    // Gradient sky dome with live colours (one draw call, animated).
+    const skyUniforms = {
+      uTop: { value: new THREE.Color(0x5db9e6) },
+      uMid: { value: new THREE.Color(0x9fd7e8) },
+      uBot: { value: new THREE.Color(0xd8f2f4) },
+    };
+    this.skyUniforms = skyUniforms;
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(180, 16, 12),
+      new THREE.ShaderMaterial({
+        uniforms: skyUniforms,
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        vertexShader: `varying vec3 vPos; void main() { vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uBot; varying vec3 vPos;
+          void main() { float h = normalize(vPos).y * 0.5 + 0.5;
+            vec3 c = h < 0.5 ? mix(uBot, uMid, h * 2.0) : mix(uMid, uTop, (h - 0.5) * 2.0);
+            gl_FragColor = vec4(c, 1.0); }`,
+      }),
+    );
+    sky.renderOrder = -10;
+    scene.add(sky);
     scene.fog = new THREE.Fog(0x9fd7e8, 60, 130);
 
     // ---------- lights ----------
     const hemi = new THREE.HemisphereLight(0xcfeaff, 0x5e8f4a, 1.15);
+    this.hemi = hemi;
     scene.add(hemi);
     const sun = new THREE.DirectionalLight(0xfff2d8, 1.8);
     sun.position.set(35, 60, 22);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = -55;
+    sun.shadow.camera.right = 55;
+    sun.shadow.camera.top = 55;
+    sun.shadow.camera.bottom = -55;
+    sun.shadow.camera.near = 10;
+    sun.shadow.camera.far = 160;
+    sun.shadow.bias = -0.0005;
+    this.sun = sun;
     scene.add(sun);
+    scene.add(sun.target);
     // Cool fill from the opposite side so shadowed faces stay readable.
     const fill = new THREE.DirectionalLight(0xbfe3ff, 0.35);
     fill.position.set(-30, 25, -15);
     scene.add(fill);
+    // Warm lantern glow over the pond (one point light, short range).
+    const lantern = new THREE.PointLight(0xffc36e, 0.6, 20, 1.5);
+    lantern.position.set(POND.x, 2.5, POND.z);
+    scene.add(lantern);
 
     // ---------- ground ----------
     const groundGeo = new THREE.CircleGeometry(90, 56);
     const ground = new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ color: 0xffffff, map: makeGroundTexture() }));
+    ground.receiveShadow = true;
     ground.rotation.x = -Math.PI / 2;
     this.group.add(ground);
 
@@ -119,6 +165,7 @@ export class World {
     // ---------- instanced grass ----------
     this.scatterGrass();
     this.scatterFlowers();
+    this.spawnFireflies();
 
     // ---------- boundary decorations ----------
     const decoCount = 26;
@@ -131,6 +178,7 @@ export class World {
       const tree = createTree(0.8 + Math.random() * 0.7);
       tree.position.set(x, 0, z);
       tree.rotation.y = Math.random() * Math.PI;
+      tree.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).castShadow = true; });
       this.group.add(tree);
     }
     for (let i = 0; i < 12; i++) {
@@ -141,6 +189,7 @@ export class World {
       if (Math.hypot(x - POND.x, z - POND.z) < POND.r + 2.5) continue;
       const rock = createRock(0.7 + Math.random() * 1.1);
       rock.position.set(x, 0, z);
+      rock.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).castShadow = true; });
       this.group.add(rock);
     }
     // Cattails around the pond.
@@ -150,6 +199,7 @@ export class World {
       const cat = createCattail();
       cat.position.set(POND.x + Math.cos(a) * r, 0, POND.z + Math.sin(a) * r);
       cat.rotation.y = Math.random() * Math.PI;
+      cat.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).castShadow = true; });
       this.group.add(cat);
     }
 
@@ -256,16 +306,85 @@ export class World {
     }
   }
 
-  /** Quality tier: trim instanced vegetation and thin out clouds. */
+  /** Quality tier: trim instanced vegetation, thin clouds, shadow map. */
   setQuality(tier: number): void {
     const grassF = [1, 0.85, 0.6, 0.4][Math.min(3, tier)];
     if (this.grassInst) this.grassInst.count = Math.max(1, Math.floor(this.baseGrassCount * grassF));
     if (this.flowerInst) this.flowerInst.count = Math.max(1, Math.floor(this.baseFlowerCount * grassF));
     this.clouds.forEach((c, i) => { c.visible = tier < 2 || i % 2 === 0; });
+    if (this.sun) this.sun.castShadow = tier === 0;
+  }
+
+  /** Fireflies: one THREE.Points draw call, animated in update(). */
+  private spawnFireflies(): void {
+    const N = 42;
+    this.fireflyPos = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * (ARENA_RADIUS - 4);
+      this.fireflyData.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, phase: Math.random() * Math.PI * 2 });
+      this.fireflyPos[i * 3 + 1] = 0.6;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.fireflyPos, 3));
+    const mat = new THREE.PointsMaterial({
+      size: 0.5, color: 0xffe28a, transparent: true, opacity: 0.2,
+      blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true,
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    pts.renderOrder = 9;
+    this.fireflies = pts;
+    this.group.add(pts);
+  }
+
+  private tmpColor = new THREE.Color();
+
+  /** Day/night cycle: sun rides the sky, colours follow. */
+  private updateDayNight(dt: number): number {
+    const DAY_CYCLE_S = 120;
+    this.dayT = (this.dayT + dt / DAY_CYCLE_S) % 1;
+    const a = this.dayT * Math.PI * 2;
+    const sunY = Math.sin(a);
+    const daylight = Math.max(0, Math.min(1, (sunY + 0.15) / 0.5)); // 0 night .. 1 day
+    if (this.sun) {
+      this.sun.position.set(Math.cos(a) * 60, Math.max(25, sunY * 55 + 10), 25);
+      this.sun.intensity = 0.5 + daylight * 1.4;
+      // Dawn/dusk orange -> day white -> night moon blue.
+      this.tmpColor.setHex(0xfff2d8);
+      if (sunY < 0.45 && daylight > 0.05) this.tmpColor.lerp(new THREE.Color(0xffb27a), 1 - daylight * 0.5);
+      if (daylight <= 0.05) this.tmpColor.setHex(0x9db8ff);
+      this.sun.color.copy(this.tmpColor);
+    }
+    if (this.hemi) {
+      this.hemi.intensity = 0.8 + daylight * 0.35;
+      this.hemi.color.setHex(0xcfeaff).lerp(new THREE.Color(0x8fa8c8), 1 - daylight);
+      this.hemi.groundColor.setHex(0x5e8f4a).lerp(new THREE.Color(0x2a3a22), 1 - daylight);
+    }
+    if (this.skyUniforms) {
+      this.skyUniforms.uTop.value.setHex(0x5db9e6).lerp(new THREE.Color(0x1c2f4d), 1 - daylight);
+      this.skyUniforms.uMid.value.setHex(0x9fd7e8).lerp(new THREE.Color(0x2c4460), 1 - daylight);
+      this.skyUniforms.uBot.value.setHex(0xd8f2f4).lerp(new THREE.Color(0x24384a), 1 - daylight);
+    }
+    const scene = this.group.parent as THREE.Scene | null;
+    if (scene?.fog) (scene.fog as THREE.Fog).color.setHex(0x9fd7e8).lerp(new THREE.Color(0x1c2a3f), 1 - daylight);
+    return daylight;
   }
 
   update(dt: number): void {
     this.time += dt;
+    const daylight = this.updateDayNight(dt);
+    // Fireflies drift and glow mostly at dusk/night.
+    if (this.fireflies && this.fireflyPos) {
+      const mat = this.fireflies.material as THREE.PointsMaterial;
+      mat.opacity = 0.08 + (1 - daylight) * 0.75;
+      this.fireflyData.forEach((f, i) => {
+        this.fireflyPos![i * 3] = f.x + Math.sin(this.time * 0.35 + f.phase) * 1.4;
+        this.fireflyPos![i * 3 + 1] = 0.6 + Math.sin(this.time * 0.7 + f.phase * 1.7) * 0.4 + 0.4;
+        this.fireflyPos![i * 3 + 2] = f.z + Math.cos(this.time * 0.3 + f.phase) * 1.4;
+      });
+      (this.fireflies.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    }
     for (const c of this.clouds) {
       c.position.x += dt * 1.2;
       if (c.position.x > 55) c.position.x = -55;
@@ -307,22 +426,6 @@ export class World {
       hp.s.scale.setScalar(0.55 + fade * 0.35);
     }
   }
-}
-
-/** Vertical-gradient sky texture (procedural, 0 file weight). */
-function makeSkyTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 16; c.height = 256;
-  const ctx = c.getContext('2d')!;
-  const g = ctx.createLinearGradient(0, 0, 0, 256);
-  g.addColorStop(0, '#5db9e6');
-  g.addColorStop(0.55, '#9fd7e8');
-  g.addColorStop(1, '#d8f2f4');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 16, 256);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
 }
 
 /**
