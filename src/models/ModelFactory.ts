@@ -742,13 +742,10 @@ export function makeGrassWindMaterial(): THREE.MeshLambertMaterial {
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
           vec3 iOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
-          // Per-blade hashed phase: a linear phase made blades lean in
-          // regular wavefronts, which read as a checkerboard on the ground.
-          float hash = fract(sin(dot(iOrigin.xz, vec2(12.9898, 78.233))) * 43758.5453);
-          float swayPhase = uTime * 1.7 + hash * 6.2831;
+          float swayPhase = uTime * 1.7 + iOrigin.x * 0.35 + iOrigin.z * 0.27;
           float bendAmt = smoothstep(0.0, 0.55, position.y);
-          transformed.x += sin(swayPhase) * 0.12 * bendAmt;
-          transformed.z += cos(swayPhase * 0.83) * 0.08 * bendAmt;
+          transformed.x += sin(swayPhase) * 0.16 * bendAmt;
+          transformed.z += cos(swayPhase * 0.83) * 0.10 * bendAmt;
         #endif`);
   };
   (material as any).userData.windUniforms = uniforms;

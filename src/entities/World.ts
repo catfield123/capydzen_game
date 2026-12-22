@@ -78,14 +78,17 @@ export class World {
     const sun = new THREE.DirectionalLight(0xfff2d8, 1.8);
     sun.position.set(35, 60, 22);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.left = -55;
-    sun.shadow.camera.right = 55;
-    sun.shadow.camera.top = 55;
-    sun.shadow.camera.bottom = -55;
+    // 2048 + tight frustum + normalBias: kills shadow-acne texel grid on
+    // the ground plane (the "checkerboard" artefact).
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -48;
+    sun.shadow.camera.right = 48;
+    sun.shadow.camera.top = 48;
+    sun.shadow.camera.bottom = -48;
     sun.shadow.camera.near = 10;
     sun.shadow.camera.far = 160;
-    sun.shadow.bias = -0.0005;
+    sun.shadow.bias = -0.001;
+    sun.shadow.normalBias = 0.03;
     this.sun = sun;
     scene.add(sun);
     scene.add(sun.target);
@@ -221,11 +224,9 @@ export class World {
   }
 
   private scatterGrass(): void {
-    // Clustered placement: uniform density reads as a lattice, clumps read
-    // as grass. Fewer, taller, more tilted blades, gentler colour contrast.
-    const count = 1500;
-    const geo = new THREE.ConeGeometry(0.07, 0.75, 4);
-    geo.translate(0, 0.37, 0);
+    const count = 2600;
+    const geo = new THREE.ConeGeometry(0.1, 0.62, 4);
+    geo.translate(0, 0.31, 0);
     const material = makeGrassWindMaterial();
     this.grassMat = material;
     const inst = new THREE.InstancedMesh(geo, material, count);
@@ -236,32 +237,28 @@ export class World {
     const e = new THREE.Euler();
     const col = new THREE.Color();
     let placed = 0;
-    const placeBlade = (x: number, z: number) => {
-      if (placed >= count) return;
-      if (Math.hypot(x - POND.x, z - POND.z) < POND.r + 1) return;
-      e.set((Math.random() - 0.5) * 0.9, Math.random() * Math.PI, (Math.random() - 0.5) * 0.9);
+    let attempts = 0;
+    while (placed < count && attempts < count * 4) {
+      attempts++;
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * (ARENA_RADIUS + 6);
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      if (Math.hypot(x - POND.x, z - POND.z) < POND.r + 1) continue;
+      e.set((Math.random() - 0.5) * 0.35, Math.random() * Math.PI, (Math.random() - 0.5) * 0.35);
       q.setFromEuler(e);
-      const s = 0.8 + Math.random() * 1.1;
-      m.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(s, s * (0.8 + Math.random() * 0.8), s));
+      const s = 0.7 + Math.random() * 1.0;
+      m.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(s, s * (0.8 + Math.random() * 0.6), s));
       inst.setMatrixAt(placed, m);
-      const shade = 0.85 + Math.random() * 0.3;
-      if (Math.random() < 0.15) {
+      const shade = 0.78 + Math.random() * 0.5;
+      if (Math.random() < 0.12) {
+        // Warm dry-grass accents.
         col.setRGB(0.45 * shade, 0.66 * shade, 0.22 * shade);
       } else {
         col.setRGB(0.33 * shade, 0.64 * shade, 0.24 * shade);
       }
       inst.setColorAt(placed, col);
       placed++;
-    };
-    // ~160 clumps of 6–14 blades, offset by a gaussian-ish falloff.
-    while (placed < count) {
-      const a = Math.random() * Math.PI * 2;
-      const r = Math.sqrt(Math.random()) * (ARENA_RADIUS + 6);
-      const cx = Math.cos(a) * r, cz = Math.sin(a) * r;
-      const n = 6 + Math.floor(Math.random() * 9);
-      for (let i = 0; i < n && placed < count; i++) {
-        placeBlade(cx + (Math.random() - 0.5) * 4.4, cz + (Math.random() - 0.5) * 4.4);
-      }
     }
     inst.count = placed;
     inst.instanceMatrix.needsUpdate = true;
@@ -433,4 +430,3 @@ export class World {
     }
   }
 }
-
